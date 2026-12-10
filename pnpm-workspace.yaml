@@ -1,15 +1,10 @@
 packages:
   - "."
 
-blockExoticSubdeps: false
-
-overrides:
-  "@tidaltolabs/agent-protocol": "git+https://github.com/TidaltoLabs/agent-protocol.git#path:ts"
-  "@tidaltolabs/agent-client": "git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-client"
-  "@tidaltolabs/agent-state": "git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-state"
-
 allowBuilds:
-  "@tidaltolabs/agent-protocol": true
-  "@tidaltolabs/agent-client": true
-  "@tidaltolabs/agent-state": true
   "esbuild": true
+
+minimumReleaseAgeExclude:
+  - '@tidaltolabs/agent-client@0.1.0'
+  - '@tidaltolabs/agent-protocol@0.1.0'
+  - '@tidaltolabs/agent-state@0.1.0'

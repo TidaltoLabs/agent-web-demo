@@ -4,24 +4,19 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-overrides:
-  '@tidaltolabs/agent-protocol': git+https://github.com/TidaltoLabs/agent-protocol.git#path:ts
-  '@tidaltolabs/agent-client': git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-client
-  '@tidaltolabs/agent-state': git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-state
-
 importers:
 
   .:
     dependencies:
       '@tidaltolabs/agent-client':
-        specifier: git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-client
-        version: https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-client
+        specifier: ^0.1.0
+        version: 0.1.0
       '@tidaltolabs/agent-protocol':
-        specifier: git+https://github.com/TidaltoLabs/agent-protocol.git#path:ts
-        version: https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760#path:ts
+        specifier: ^0.1.0
+        version: 0.1.0
       '@tidaltolabs/agent-state':
-        specifier: git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-state
-        version: https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-state
+        specifier: ^0.1.0
+        version: 0.1.0
       '@tidaltolabs/markdown-stream':
         specifier: ^0.1.0
         version: 0.1.0
@@ -189,19 +184,16 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tidaltolabs/agent-client@https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-client':
-    resolution: {gitHosted: true, path: packages/agent-client, tarball: https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a}
-    version: 0.1.0
+  '@tidaltolabs/agent-client@0.1.0':
+    resolution: {integrity: sha512-v5ern5+RuHIzHk5uOVGw10alTVEyX4OUipG1r4bZ7gxPI1NLLAFlhJbWjHg8xieI2xS6jdyALDNrtvQ5Tbduew==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-protocol@https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760#path:ts':
-    resolution: {gitHosted: true, path: ts, tarball: https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760}
-    version: 0.1.0
+  '@tidaltolabs/agent-protocol@0.1.0':
+    resolution: {integrity: sha512-hgquRRQI0I9zBeRp0N+gXKduBAjP7tNjMlKbLFxx1vCjiD31b91pYmSRs5PBAbMzaiywFF9uarj+gb5Mtl9ABQ==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-state@https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-state':
-    resolution: {gitHosted: true, path: packages/agent-state, tarball: https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a}
-    version: 0.1.0
+  '@tidaltolabs/agent-state@0.1.0':
+    resolution: {integrity: sha512-czfoU8Vl8Ob0CDFuFQN50eRpT8RBugtpJA1wLPa20BL7RJg0a/hHTENO4u0vOnhEGU62rl/YNgGJYcqiU+Pwyw==}
     engines: {node: '>=22'}
 
   '@tidaltolabs/markdown-stream@0.1.0':
@@ -819,16 +811,16 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tidaltolabs/agent-client@https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-client':
+  '@tidaltolabs/agent-client@0.1.0':
     dependencies:
-      '@tidaltolabs/agent-protocol': https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760#path:ts
+      '@tidaltolabs/agent-protocol': 0.1.0
 
-  '@tidaltolabs/agent-protocol@https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760#path:ts': {}
+  '@tidaltolabs/agent-protocol@0.1.0': {}
 
-  '@tidaltolabs/agent-state@https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-state':
+  '@tidaltolabs/agent-state@0.1.0':
     dependencies:
-      '@tidaltolabs/agent-client': https://codeload.github.com/TidaltoLabs/agent-web-core/tar.gz/1a5d02e94188a6ff5202beec8040a92b048b078a#path:packages/agent-client
-      '@tidaltolabs/agent-protocol': https://codeload.github.com/TidaltoLabs/agent-protocol/tar.gz/96b996fd5d8a3c82420688dddd88297c362ec760#path:ts
+      '@tidaltolabs/agent-client': 0.1.0
+      '@tidaltolabs/agent-protocol': 0.1.0
 
   '@tidaltolabs/markdown-stream@0.1.0': {}
 
