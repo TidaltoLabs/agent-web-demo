@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@tidaltolabs/agent-protocol': git+https://github.com/TidaltoLabs/agent-protocol.git#path:ts
-  '@tidaltolabs/agent-client': git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-client
-  '@tidaltolabs/agent-state': git+https://github.com/TidaltoLabs/agent-web-core.git#path:packages/agent-state
+  '@tidaltolabs/agent-protocol': github:TidaltoLabs/agent-protocol#path:ts
+  '@tidaltolabs/agent-client': github:TidaltoLabs/agent-web-core#path:packages/agent-client
+  '@tidaltolabs/agent-state': github:TidaltoLabs/agent-web-core#path:packages/agent-state
 
 importers:
 
