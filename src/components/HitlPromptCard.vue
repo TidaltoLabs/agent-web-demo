@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import type { HitlRequestPayload } from "@tidaltolabs/agent-protocol";
+
+defineProps<{
+  request: HitlRequestPayload;
+}>();
+
+defineEmits<{
+  resolve: [optionId: string, approved: boolean];
+}>();
+</script>
+
+<template>
+  <section class="hitl-card" data-testid="hitl-card">
+    <div class="hitl-badge">人机协同确认（{{ request.kind === "approval" ? "高风险操作审批" : "交互澄清" }}）</div>
+    <p class="hitl-prompt">{{ request.prompt }}</p>
+    <div class="hitl-options">
+      <button
+        v-for="opt in request.options"
+        :key="opt.id"
+        type="button"
+        class="hitl-btn"
+        :data-option-id="opt.id"
+        @click="$emit('resolve', opt.id, opt.id !== 'reject')"
+      >
+        {{ opt.label }}
+      </button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.hitl-card {
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.hitl-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b45309;
+  margin-bottom: 6px;
+}
+.hitl-prompt {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #451a03;
+}
+.hitl-options {
+  display: flex;
+  gap: 8px;
+}
+.hitl-btn {
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid #d97706;
+  background: #fff;
+  color: #92400e;
+  cursor: pointer;
+  font-weight: 600;
+}
+.hitl-btn[data-option-id="approve"] {
+  background: #d97706;
+  color: #fff;
+}
+</style>
