@@ -38,13 +38,9 @@ async function handleSend(): Promise<void> {
 }
 
 async function handleHitlResolve(optionId: string, approved: boolean): Promise<void> {
-  const req = turnState.value.pendingHitl;
-  if (!req) return;
-  await sendMessage(`审批响应: ${optionId}`, {
-    requestId: req.requestId,
-    selectedOptionId: optionId,
-    approved,
-  });
+  const resolution = turnController.buildHitlResolution(optionId, approved);
+  if (!resolution) return;
+  await sendMessage(`审批响应: ${optionId}`, resolution);
 }
 </script>
 

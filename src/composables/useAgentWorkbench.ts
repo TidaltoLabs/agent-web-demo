@@ -79,6 +79,7 @@ export function useAgentWorkbench() {
     unsubTurn();
     unsubTasks();
     abortCtrl?.abort();
+    taskBoardController.stopAutoRefresh();
   });
 
   const isStreaming = computed(() => turnState.value.status === "streaming");
@@ -100,6 +101,7 @@ export function useAgentWorkbench() {
       hitlResolution,
     });
     conversationUid.value = cid;
+    taskBoardController.startAutoRefresh(client, { conversationUid: cid, intervalMs: 1500 });
 
     await turnController.runStream(client, runId, {
       conversationUid: cid,
@@ -116,6 +118,7 @@ export function useAgentWorkbench() {
     abortCtrl?.abort();
     abortCtrl = new AbortController();
     const client = getClient();
+    taskBoardController.startAutoRefresh(client, { conversationUid: conversationUid.value, intervalMs: 1500 });
     return turnController.resumeIfActive(client, conversationUid.value, {
       signal: abortCtrl.signal,
       onReconnect: (ev) => {
@@ -147,6 +150,7 @@ export function useAgentWorkbench() {
     taskBoardState,
     isStreaming,
     turnController,
+    taskBoardController,
     sendMessage,
     resumeIfActive,
     cancelCurrentRun,
