@@ -1,10 +1,20 @@
-import { formatSseFrame, type AsyncTaskRecord } from "@tidaltolabs/agent-protocol";
+import type { ConversationSummary } from "@tidaltolabs/agent-client";
+import {
+  formatSseFrame,
+  type AsyncTaskRecord,
+  type CanonicalMessage,
+  type ToolAuditRecord,
+  type TurnAuditRecord,
+  type TurnSnapshot,
+} from "@tidaltolabs/agent-protocol";
 
 export type DemoScenarioId =
   | "tools_subagent_chart"
   | "disconnect_resume"
   | "hitl_approval"
-  | "async_report";
+  | "async_report"
+  | "custom_artifact_card"
+  | "hitl_form";
 
 export interface DemoScenarioMeta {
   id: DemoScenarioId;
@@ -38,6 +48,18 @@ export const DEMO_SCENARIOS: DemoScenarioMeta[] = [
     defaultPrompt: "请生成专项报告：Q4 增长复盘与下季度建议",
     description: "提交后台异步长任务 async_task_created，并在看板实时推进进度至产物交付",
   },
+  {
+    id: "custom_artifact_card",
+    label: "开放自定义交付物卡片",
+    defaultPrompt: "生成 Q4 指标交付物卡片并支持增量 merge 合并",
+    description: "演示第 18 类事件 custom_artifact（replace + merge）与 [[artifact:kpi_grid:kpi_q4]] 锚点渲染",
+  },
+  {
+    id: "hitl_form",
+    label: "结构化动态表单 HITL",
+    defaultPrompt: "打开告警阈值配置表单进行人工确认",
+    description: "演示 HitlRequestPayload(kind=form) 渲染 select/number/boolean/text 动态表单并回传提交",
+  },
 ];
 
 interface StoredMockRun {
@@ -47,24 +69,222 @@ interface StoredMockRun {
   cutAtFirstConnectSeq?: number;
   didCutOnce?: boolean;
   active: boolean;
+  scenario: DemoScenarioId;
+}
+
+function buildPresetHistorySnapshot(): TurnSnapshot {
+  return {
+    runId: "run_hist_0",
+    conversationUid: "conv_hist_snapshot",
+    mode: "assistant",
+    status: "completed",
+    finishReason: "stop",
+    thinkingText: "已检索历史台账快照，直接恢复图表、步骤与自定义指标交付物。",
+    thinkingElapsedMs: 180,
+    content: "## 历史巡检周报快照\n\n[[artifact:kpi_grid:kpi_hist]]\n\n[[chart:hist_latency]]",
+    cleanContent: "## 历史巡检周报快照\n\n[[artifact:kpi_grid:kpi_hist]]\n\n[[chart:hist_latency]]",
+    steps: [
+      {
+        stepId: "st_hist_1",
+        toolName: "query_metrics",
+        title: "拉取核心集群指标历史快照",
+        status: "ok",
+        latencyMs: 92,
+        ok: true,
+        summary: "已命中前缀缓存，P95 延迟 145ms",
+      },
+    ],
+    charts: [
+      {
+        chartId: "hist_latency",
+        chartType: "line",
+        title: "近 7 日网关 P95 响应延迟（ms）",
+        option: {
+          xAxis: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+          series: [{ name: "P95", data: [158, 152, 149, 146, 145] }],
+        },
+      },
+    ],
+    customArtifacts: [
+      {
+        artifactId: "kpi_hist",
+        artifactType: "kpi_grid",
+        title: "系统稳定性巡检指标卡",
+        schemaVersion: "1.0",
+        data: {
+          items: [
+            { label: "接口可用率", value: "99.98%", trend: "+0.02%" },
+            { label: "黄金评测通过率", value: "96.4%", trend: "+1.8%" },
+          ],
+        },
+      },
+    ],
+    evidenceTables: [],
+    citations: [],
+    evidenceMeta: {},
+    tasks: [],
+    usage: { promptTokens: 88, completionTokens: 64, totalTokens: 152 },
+    totalMs: 420,
+    totalSteps: 1,
+  };
 }
 
 /**
- * 构造纯浏览器/Node 内存模拟服务端，完整还原后端 RunStreamBroker + TaskLedger 协议契约，
- * 让开发者在无后端依赖下即可直观验证 SSE 断点续流、卡片折叠与 HITL/异步看板交互。
+ * 构造纯浏览器/Node 内存模拟服务端，完整还原后端 AgentSessionService / FastAPI 全部端点与 SSE v1 协议契约，
+ * 让开发者在无后端依赖下即可直观验证断点续流、卡片折叠、自定义交付物、动态表单 HITL 与审计看板。
  */
 export function createMockAgentFetch(options: { onRequestLog?: (line: string) => void } = {}): typeof fetch {
   let seqRunCounter = 0;
+  const nowIso = new Date().toISOString();
   const runs = new Map<string, StoredMockRun>();
   const activeConvRun = new Map<string, string>();
   const tasks = new Map<string, AsyncTaskRecord>();
+
+  const conversations = new Map<string, ConversationSummary>([
+    [
+      "conv_demo_1",
+      {
+        conversationUid: "conv_demo_1",
+        userId: "demo_user",
+        mode: "assistant",
+        title: "实时演练工作台",
+        messageCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    [
+      "conv_hist_snapshot",
+      {
+        conversationUid: "conv_hist_snapshot",
+        userId: "demo_user",
+        mode: "assistant",
+        title: "历史快照水合示例（巡检周报）",
+        groupName: "示范会话",
+        messageCount: 2,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+  ]);
+
+  const messagesByConv = new Map<string, CanonicalMessage[]>([
+    ["conv_demo_1", []],
+    [
+      "conv_hist_snapshot",
+      [
+        {
+          id: "msg_hist_u1",
+          role: "user",
+          blocks: [{ type: "text", text: "查看本周平台稳定性历史快照与 KPI 卡片" }],
+          createdAt: nowIso,
+        },
+        {
+          id: "msg_hist_a1",
+          role: "assistant",
+          blocks: [{ type: "text", text: "## 历史巡检周报快照\n\n[[artifact:kpi_grid:kpi_hist]]\n\n[[chart:hist_latency]]" }],
+          metadata: {
+            runId: "run_hist_0",
+            turnSnapshot: buildPresetHistorySnapshot(),
+          },
+          createdAt: nowIso,
+        },
+      ],
+    ],
+  ]);
+
+  const turnAudits: TurnAuditRecord[] = [
+    {
+      runId: "run_hist_0",
+      conversationUid: "conv_hist_snapshot",
+      userId: "demo_user",
+      mode: "assistant",
+      status: "succeeded",
+      finishReason: "stop",
+      totalSteps: 1,
+      toolCallCount: 1,
+      subagentCount: 0,
+      latencyMs: 420,
+      ttftMs: 95,
+      promptTokens: 88,
+      completionTokens: 64,
+      totalTokens: 152,
+      cachedTokens: 64,
+      modelSlot: "chat.main",
+      providerId: "openai-compatible",
+      system1Ready: true,
+      guardVerdict: "allow",
+      guardSource: "system1",
+      guardLatencyMs: 28,
+      compactedLayers: [],
+      trippedScopes: [],
+      telemetry: {},
+      createdAt: nowIso,
+    },
+  ];
+
+  const toolAudits: ToolAuditRecord[] = [
+    {
+      auditUid: "aud_blocked_seed",
+      runId: "run_hist_0",
+      conversationUid: "conv_hist_snapshot",
+      userId: "demo_user",
+      mode: "assistant",
+      stepId: "st_guard_demo",
+      phase: "tool",
+      toolName: "drop_warehouse_table",
+      pack: "admin",
+      riskLevel: "write_high",
+      status: "blocked",
+      ok: false,
+      masked: true,
+      guardPassed: false,
+      retryCount: 0,
+      latencyMs: 3,
+      errorCode: "TOOL_ACCESS_DENIED",
+      rejectReason: "当前模式禁止高危删表操作，已由控制平面拦截",
+      argsSummary: { table: "dwd_orders", api_key: "***" },
+      resultSummary: {},
+      metadata: {},
+      createdAt: nowIso,
+    },
+  ];
 
   const log = (msg: string) => {
     options.onRequestLog?.(msg);
   };
 
-  function detectScenario(message: string, hasHitlApproval: boolean): DemoScenarioId {
-    if (hasHitlApproval || message.includes("定时")) return "hitl_approval";
+  function ensureConv(conversationUid: string): ConversationSummary {
+    let conv = conversations.get(conversationUid);
+    if (!conv) {
+      const ts = new Date().toISOString();
+      conv = {
+        conversationUid,
+        userId: "demo_user",
+        mode: "assistant",
+        title: "新演示会话",
+        messageCount: 0,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      conversations.set(conversationUid, conv);
+      messagesByConv.set(conversationUid, []);
+    }
+    return conv;
+  }
+
+  function detectScenario(
+    message: string,
+    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown> }
+  ): DemoScenarioId {
+    if (hitlResolution?.payload && typeof hitlResolution.payload.values === "object") {
+      return "hitl_form";
+    }
+    if (hitlResolution || message.includes("定时")) return "hitl_approval";
+    if (message.includes("表单") || message.includes("阈值")) return "hitl_form";
+    if (message.includes("交付物") || message.includes("kpi") || message.includes("指标卡片")) {
+      return "custom_artifact_card";
+    }
     if (message.includes("断") || message.includes("续流")) return "disconnect_resume";
     if (message.includes("报告")) return "async_report";
     return "tools_subagent_chart";
@@ -74,9 +294,123 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     scenario: DemoScenarioId,
     runId: string,
     conversationUid: string,
-    hitlApproved: boolean
+    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown> }
   ): string[] {
-    if (scenario === "hitl_approval" && !hitlApproved) {
+    if (scenario === "hitl_form" && !hitlResolution) {
+      return [
+        formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+        formatSseFrame("thinking_delta", { seq: 2, delta: "需要操作员填写阈值、采样周期与告警通道参数。" }),
+        formatSseFrame("hitl_request", {
+          seq: 3,
+          requestId: `hitl_form_${runId}`,
+          kind: "form",
+          prompt: "请配置自动化健康告警策略参数：",
+          options: [{ id: "submit", label: "确认提交配置" }],
+          submitLabel: "确认提交配置",
+          initialValues: {
+            channel: "slack",
+            threshold: 85,
+            notifyOnWarn: true,
+            remark: "黄金核心链路优先",
+          },
+          fields: [
+            {
+              name: "channel",
+              label: "通知通道",
+              fieldType: "select",
+              required: true,
+              options: [
+                { id: "slack", label: "Slack 运维群" },
+                { id: "email", label: "值班邮件组" },
+              ],
+            },
+            {
+              name: "threshold",
+              label: "延迟告警阈值（ms）",
+              fieldType: "number",
+              required: true,
+            },
+            {
+              name: "notifyOnWarn",
+              label: "Warning 级别同步触发通知",
+              fieldType: "boolean",
+            },
+            {
+              name: "remark",
+              label: "策略说明",
+              fieldType: "text",
+              placeholder: "可选备注信息",
+            },
+          ],
+        }),
+        formatSseFrame("done", { seq: 4, finishReason: "hitl_paused", usage: { promptTokens: 48, completionTokens: 20 } }),
+      ];
+    }
+
+    if (scenario === "hitl_form" && hitlResolution) {
+      const vals = (hitlResolution.payload?.values as Record<string, unknown> | undefined) ?? {};
+      return [
+        formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+        formatSseFrame("step_start", { seq: 2, stepId: "st_save_cfg", toolName: "save_alert_policy", title: "保存告警策略" }),
+        formatSseFrame("step_end", {
+          seq: 3,
+          stepId: "st_save_cfg",
+          status: "ok",
+          latencyMs: 42,
+          summary: `通道=${String(vals.channel ?? "slack")}, 阈值=${String(vals.threshold ?? 85)}ms`,
+        }),
+        formatSseFrame("content_delta", {
+          seq: 4,
+          delta: `已完成告警策略保存：通知通道 **${String(vals.channel ?? "slack")}**，延迟阈值 **${String(vals.threshold ?? 85)} ms**，Warning 通知：**${vals.notifyOnWarn ? "开启" : "关闭"}**。`,
+        }),
+        formatSseFrame("done", { seq: 5, finishReason: "stop", usage: { promptTokens: 56, completionTokens: 34 } }),
+      ];
+    }
+
+    if (scenario === "custom_artifact_card") {
+      return [
+        formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+        formatSseFrame("step_start", { seq: 2, stepId: "st_kpi", toolName: "collect_kpi_grid", title: "聚合 Q4 KPI 指标卡" }),
+        formatSseFrame("custom_artifact", {
+          seq: 3,
+          artifactId: "kpi_q4",
+          artifactType: "kpi_grid",
+          title: "Q4 核心业务指标交付物",
+          mode: "replace",
+          schemaVersion: "1.0",
+          data: {
+            period: "2026-Q4",
+            items: [
+              { label: "季度总营收", value: "¥1,240 万", trend: "+34.2%" },
+              { label: "AI 平台增速", value: "+68.2%", trend: "Top 1" },
+            ],
+          },
+        }),
+        formatSseFrame("custom_artifact", {
+          seq: 4,
+          artifactId: "kpi_q4",
+          artifactType: "kpi_grid",
+          title: "Q4 核心业务指标交付物",
+          mode: "merge",
+          data: {
+            verified: true,
+            items: [
+              { label: "季度总营收", value: "¥1,240 万", trend: "+34.2%" },
+              { label: "AI 平台增速", value: "+68.2%", trend: "Top 1" },
+              { label: "网关可用率", value: "99.97%", trend: "达标" },
+            ],
+          },
+        }),
+        formatSseFrame("step_end", { seq: 5, stepId: "st_kpi", status: "ok", latencyMs: 55, summary: "已生成 3 项指标卡" }),
+        formatSseFrame("content_delta", {
+          seq: 6,
+          delta: "## Q4 自定义交付物输出\n\n以下指标卡通过标准第 18 类事件 `custom_artifact` 下发并按锚点原位挂载：\n\n[[artifact:kpi_grid:kpi_q4]]\n\n支持任意宿主业务扩展自定义渲染组件。",
+        }),
+        formatSseFrame("done", { seq: 7, finishReason: "stop", usage: { promptTokens: 52, completionTokens: 48 } }),
+      ];
+    }
+
+    if (scenario === "hitl_approval" && !hitlResolution) {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
         formatSseFrame("thinking_delta", { seq: 2, delta: "识别到高风险持久化定时任务写操作，需触发审批门控。" }),
@@ -94,7 +428,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       ];
     }
 
-    if (scenario === "hitl_approval" && hitlApproved) {
+    if (scenario === "hitl_approval" && hitlResolution) {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
         formatSseFrame("step_start", { seq: 2, stepId: "st_sched", toolName: "schedule_create_job", title: "写入定时调度器" }),
@@ -161,13 +495,18 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         formatSseFrame("thinking_delta", { seq: 2, delta: "先确认断线重连游标（afterSeq）在多段传输间的幂等行为..." }),
         formatSseFrame("step_start", { seq: 3, stepId: "st_probe", toolName: "probe_stream", title: "探测流通道" }),
         formatSseFrame("step_end", { seq: 4, stepId: "st_probe", status: "ok", latencyMs: 65, summary: "断点续流恢复成功" }),
-        formatSseFrame("content_delta", { seq: 5, delta: "前半段文本已到达，随后连接在 seq=3 主动断开并由客户端携带 **?afterSeq=3** 自动续接。\n\n" }),
-        formatSseFrame("content_delta", { seq: 6, delta: "这里是重连后无缝接续的后半段分析正文，无任何字句丢失或重复！" }),
+        formatSseFrame("content_delta", {
+          seq: 5,
+          delta: "前半段文本已到达，随后连接在 seq=3 主动断开并由客户端携带 **?afterSeq=3** 自动续接。\n\n",
+        }),
+        formatSseFrame("content_delta", {
+          seq: 6,
+          delta: "这里是重连后无缝接续的后半段分析正文，无任何字句丢失或重复！",
+        }),
         formatSseFrame("done", { seq: 7, finishReason: "stop", usage: { promptTokens: 50, completionTokens: 64, cachedTokens: 40 } }),
       ];
     }
 
-    // 默认演示：多步工具 + Subagent 嵌套 + 图表与明细表
     return [
       formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
       formatSseFrame("thinking_delta", { seq: 2, delta: "问题涉及多维指标归因与明细对比，先启动数据子代理并行取数并生成图表。" }),
@@ -214,10 +553,173 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         ],
         totalRows: 3,
       }),
-      formatSseFrame("content_delta", { seq: 9, delta: "## Q4 营收分析结论\n\n本季度累计实现营收 **1,240 万元**，其中 **AI 平台** 增速最快（+68.2%）。\n\n" }),
-      formatSseFrame("content_delta", { seq: 10, delta: "[[chart:sales_q4]]\n\n上述汇总口径均已核验，可展开明细表或点击步骤查看完整取数轨迹。" }),
+      formatSseFrame("content_delta", {
+        seq: 9,
+        delta: "## Q4 营收分析结论\n\n本季度累计实现营收 **1,240 万元**，其中 **AI 平台** 增速最快（+68.2%）。\n\n",
+      }),
+      formatSseFrame("content_delta", {
+        seq: 10,
+        delta: "[[chart:sales_q4]]\n\n上述汇总口径均已核验，可展开明细表或点击步骤查看完整取数轨迹。",
+      }),
       formatSseFrame("done", { seq: 11, finishReason: "stop", usage: { promptTokens: 120, completionTokens: 96, cachedTokens: 92 } }),
     ];
+  }
+
+  function recordRunCompletion(run: StoredMockRun): void {
+    if (turnAudits.some((a) => a.runId === run.runId)) {
+      return;
+    }
+    const ts = new Date().toISOString();
+    const isHitl = run.frames.some((f) => f.includes('"hitl_paused"'));
+    turnAudits.unshift({
+      runId: run.runId,
+      conversationUid: run.conversationUid,
+      userId: "demo_user",
+      mode: "assistant",
+      status: isHitl ? "hitl_paused" : "succeeded",
+      finishReason: isHitl ? "hitl_paused" : "stop",
+      totalSteps: run.frames.filter((f) => f.includes("event: step_start")).length,
+      toolCallCount: run.frames.filter((f) => f.includes("event: step_end")).length,
+      subagentCount: run.frames.filter((f) => f.includes("event: subagent_step")).length,
+      latencyMs: 120,
+      ttftMs: 45,
+      promptTokens: 50,
+      completionTokens: 40,
+      totalTokens: 90,
+      cachedTokens: 30,
+      modelSlot: "chat.main",
+      providerId: "mock-provider",
+      system1Ready: true,
+      guardVerdict: "allow",
+      guardSource: "system1",
+      guardLatencyMs: 18,
+      compactedLayers: [],
+      trippedScopes: [],
+      telemetry: { scenario: run.scenario },
+      createdAt: ts,
+    });
+    for (const raw of run.frames) {
+      if (!raw.includes("event: step_start")) continue;
+      const line = raw.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const p = JSON.parse(line.slice(6)) as { stepId?: string; toolName?: string };
+      toolAudits.unshift({
+        auditUid: `aud_${run.runId}_${p.stepId ?? "s"}`,
+        runId: run.runId,
+        conversationUid: run.conversationUid,
+        userId: "demo_user",
+        mode: "assistant",
+        stepId: p.stepId ?? "",
+        phase: "tool",
+        toolName: p.toolName ?? "demo_tool",
+        pack: "core",
+        riskLevel: run.scenario === "hitl_approval" ? "write_high" : "read",
+        status: "ok",
+        ok: true,
+        masked: false,
+        retryCount: 0,
+        latencyMs: 42,
+        argsSummary: {},
+        resultSummary: {},
+        metadata: {},
+        createdAt: ts,
+      });
+    }
+  }
+
+  function createSseStreamResponse(run: StoredMockRun, afterSeq: number): Response {
+    const encoder = new TextEncoder();
+    const shouldSimulateDrop = run.cutAtFirstConnectSeq !== undefined && !run.didCutOnce && afterSeq === 0;
+    if (shouldSimulateDrop) {
+      run.didCutOnce = true;
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < run.frames.length; i += 1) {
+          const seqNum = i + 1;
+          if (seqNum <= afterSeq) {
+            continue;
+          }
+          const rawFrame = run.frames[i]!;
+          if (rawFrame.includes("event: async_task_updated")) {
+            const dataLine = rawFrame.split("\n").find((l) => l.startsWith("data: "));
+            if (dataLine) {
+              const parsed = JSON.parse(dataLine.slice(6)) as {
+                taskUid: string;
+                status: AsyncTaskRecord["status"];
+                stage?: string;
+                progressPct?: number;
+                artifact?: AsyncTaskRecord["artifact"];
+              };
+              const existing = tasks.get(parsed.taskUid);
+              if (existing) {
+                tasks.set(parsed.taskUid, {
+                  ...existing,
+                  status: parsed.status,
+                  stage: parsed.stage ?? existing.stage,
+                  progressPct: parsed.progressPct ?? existing.progressPct,
+                  artifact: parsed.artifact ?? existing.artifact,
+                });
+              }
+            }
+          }
+          controller.enqueue(encoder.encode(rawFrame));
+          await new Promise((r) => setTimeout(r, 8));
+
+          if (shouldSimulateDrop && seqNum >= (run.cutAtFirstConnectSeq ?? 999)) {
+            log(`模拟断网：在 seq=${seqNum} 主动终止响应流`);
+            controller.close();
+            return;
+          }
+        }
+        run.active = false;
+        recordRunCompletion(run);
+        controller.close();
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream" },
+    });
+  }
+
+  function startRunRecord(body: {
+    message?: string;
+    conversationUid?: string;
+    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown>; requestId?: string };
+  }): StoredMockRun {
+    seqRunCounter += 1;
+    const runId = `run_demo_${seqRunCounter}`;
+    const conversationUid = body.conversationUid || "conv_demo_1";
+    const conv = ensureConv(conversationUid);
+    const msgs = messagesByConv.get(conversationUid) ?? [];
+    const userMsg: CanonicalMessage = {
+      id: `msg_u_${seqRunCounter}`,
+      role: "user",
+      blocks: [{ type: "text", text: body.message ?? "" }],
+      createdAt: new Date().toISOString(),
+    };
+    msgs.push(userMsg);
+    messagesByConv.set(conversationUid, msgs);
+    conv.messageCount = msgs.length;
+    conv.updatedAt = new Date().toISOString();
+
+    const scenario = detectScenario(body.message ?? "", body.hitlResolution);
+    const frames = buildScenarioFrames(scenario, runId, conversationUid, body.hitlResolution);
+    const stored: StoredMockRun = {
+      runId,
+      conversationUid,
+      frames,
+      cutAtFirstConnectSeq: scenario === "disconnect_resume" ? 3 : undefined,
+      didCutOnce: false,
+      active: true,
+      scenario,
+    };
+    runs.set(runId, stored);
+    activeConvRun.set(conversationUid, runId);
+    return stored;
   }
 
   return async (input, init) => {
@@ -225,37 +727,49 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     const url = new URL(rawUrl, "http://mock.local");
     const method = (init?.method ?? "GET").toUpperCase();
 
-    // 1. 启动运行 POST /runs
+    // 1. 两步启动运行 POST /runs
     if (url.pathname === "/runs" && method === "POST") {
-      const body = JSON.parse(String(init?.body ?? "{}")) as {
-        message?: string;
-        conversationUid?: string;
-        hitlResolution?: { approved?: boolean; requestId?: string };
-      };
-      seqRunCounter += 1;
-      const runId = `run_demo_${seqRunCounter}`;
-      const conversationUid = body.conversationUid || `conv_demo_1`;
-      const scenario = detectScenario(body.message ?? "", Boolean(body.hitlResolution));
-      const frames = buildScenarioFrames(
-        scenario,
-        runId,
-        conversationUid,
-        Boolean(body.hitlResolution?.approved)
-      );
-      runs.set(runId, {
-        runId,
-        conversationUid,
-        frames,
-        cutAtFirstConnectSeq: scenario === "disconnect_resume" ? 3 : undefined,
-        didCutOnce: false,
-        active: true,
-      });
-      activeConvRun.set(conversationUid, runId);
-      log(`POST /runs -> runId=${runId} (${scenario})`);
-      return Response.json({ conversationUid, runId });
+      const body = JSON.parse(String(init?.body ?? "{}")) as Parameters<typeof startRunRecord>[0];
+      const stored = startRunRecord(body);
+      log(`POST /runs -> runId=${stored.runId} (${stored.scenario})`);
+      return Response.json({ conversationUid: stored.conversationUid, runId: stored.runId });
     }
 
-    // 2. 查询活跃运行 GET /conversations/:uid/active-run
+    // 1b. 一步直连流式运行 POST /runs/stream
+    if (url.pathname === "/runs/stream" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Parameters<typeof startRunRecord>[0];
+      const stored = startRunRecord(body);
+      log(`POST /runs/stream -> runId=${stored.runId} (${stored.scenario})`);
+      return createSseStreamResponse(stored, 0);
+    }
+
+    // 2. 会话 CRUD 与 turnSnapshot 历史详情
+    if (url.pathname === "/conversations" && method === "GET") {
+      return Response.json(Array.from(conversations.values()));
+    }
+    if (url.pathname === "/conversations" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        conversationUid?: string;
+        mode?: string;
+        title?: string;
+        groupName?: string;
+      };
+      const cid = body.conversationUid || `conv_${Date.now()}`;
+      const ts = new Date().toISOString();
+      const rec: ConversationSummary = {
+        conversationUid: cid,
+        userId: "demo_user",
+        mode: body.mode || "assistant",
+        title: body.title || "新演示会话",
+        groupName: body.groupName ?? null,
+        messageCount: 0,
+        createdAt: ts,
+        updatedAt: ts,
+      };
+      conversations.set(cid, rec);
+      messagesByConv.set(cid, []);
+      return Response.json(rec);
+    }
     if (url.pathname.startsWith("/conversations/") && url.pathname.endsWith("/active-run")) {
       const uid = decodeURIComponent(url.pathname.split("/")[2] ?? "");
       const rid = activeConvRun.get(uid) ?? null;
@@ -263,6 +777,39 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       const activeRunId = run && run.active ? rid : null;
       log(`GET active-run (${uid}) -> ${activeRunId ?? "none"}`);
       return Response.json({ activeRunId });
+    }
+    const convDetailMatch = /^\/conversations\/([^/]+)$/.exec(url.pathname);
+    if (convDetailMatch) {
+      const cid = decodeURIComponent(convDetailMatch[1]!);
+      if (method === "GET") {
+        const conv = conversations.get(cid);
+        if (!conv) return new Response("Not found", { status: 404 });
+        const rid = activeConvRun.get(cid) ?? null;
+        const run = rid ? runs.get(rid) : null;
+        return Response.json({
+          conversation: conv,
+          messages: messagesByConv.get(cid) ?? [],
+          activeRunId: run && run.active ? rid : null,
+        });
+      }
+      if (method === "PATCH") {
+        const conv = conversations.get(cid);
+        if (!conv) return new Response("Not found", { status: 404 });
+        const patch = JSON.parse(String(init?.body ?? "{}")) as Partial<ConversationSummary>;
+        const updated: ConversationSummary = {
+          ...conv,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.groupName !== undefined ? { groupName: patch.groupName } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        conversations.set(cid, updated);
+        return Response.json(updated);
+      }
+      if (method === "DELETE") {
+        const existed = conversations.delete(cid);
+        messagesByConv.delete(cid);
+        return Response.json({ deleted: existed });
+      }
     }
 
     // 3. 订阅 / 断点续流 GET /runs/:id/stream?afterSeq=...
@@ -275,65 +822,29 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       }
       const afterSeq = Number(url.searchParams.get("afterSeq") ?? "0");
       log(`GET /runs/${runId}/stream?afterSeq=${afterSeq}`);
-
-      const encoder = new TextEncoder();
-      const shouldSimulateDrop = run.cutAtFirstConnectSeq !== undefined && !run.didCutOnce && afterSeq === 0;
-      if (shouldSimulateDrop) {
-        run.didCutOnce = true;
-      }
-
-      const stream = new ReadableStream<Uint8Array>({
-        async start(controller) {
-          for (let i = 0; i < run.frames.length; i += 1) {
-            const seqNum = i + 1;
-            if (seqNum <= afterSeq) {
-              continue;
-            }
-            const rawFrame = run.frames[i]!;
-            // 更新内部模拟任务台账以同步 listTasks 接口
-            if (rawFrame.includes("event: async_task_updated")) {
-              const dataLine = rawFrame.split("\n").find((l) => l.startsWith("data: "));
-              if (dataLine) {
-                const parsed = JSON.parse(dataLine.slice(6)) as {
-                  taskUid: string;
-                  status: AsyncTaskRecord["status"];
-                  stage?: string;
-                  progressPct?: number;
-                  artifact?: AsyncTaskRecord["artifact"];
-                };
-                const existing = tasks.get(parsed.taskUid);
-                if (existing) {
-                  tasks.set(parsed.taskUid, {
-                    ...existing,
-                    status: parsed.status,
-                    stage: parsed.stage ?? existing.stage,
-                    progressPct: parsed.progressPct ?? existing.progressPct,
-                    artifact: parsed.artifact ?? existing.artifact,
-                  });
-                }
-              }
-            }
-            controller.enqueue(encoder.encode(rawFrame));
-            await new Promise((r) => setTimeout(r, 8));
-
-            if (shouldSimulateDrop && seqNum >= (run.cutAtFirstConnectSeq ?? 999)) {
-              log(`模拟断网：在 seq=${seqNum} 主动终止响应流`);
-              controller.close();
-              return;
-            }
-          }
-          run.active = false;
-          controller.close();
-        },
-      });
-
-      return new Response(stream, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      });
+      return createSseStreamResponse(run, afterSeq);
     }
 
-    // 4. 任务列表 / 取消 / 运行取消
+    // 4. 能力清单与双审计端点
+    if (url.pathname === "/capabilities" && method === "GET") {
+      return Response.json({
+        modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
+        capabilities: [
+          { name: "report", version: "0.4.0" },
+          { name: "excel", version: "0.3.0" },
+          { name: "pdf", version: "0.3.0" },
+        ],
+        features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
+      });
+    }
+    if (url.pathname === "/audits/turns" && method === "GET") {
+      return Response.json(turnAudits);
+    }
+    if (url.pathname === "/audits/tools" && method === "GET") {
+      return Response.json(toolAudits);
+    }
+
+    // 5. 任务列表 / 取消 / 运行取消
     if (url.pathname === "/tasks" && method === "GET") {
       return Response.json(Array.from(tasks.values()));
     }

@@ -1,37 +1,53 @@
 <script setup lang="ts">
-import type { ChartArtifactView, EvidenceTableView } from "@tidaltolabs/agent-state";
+import type {
+  ChartArtifactView,
+  CustomArtifactView,
+  EvidenceTableView,
+} from "@tidaltolabs/agent-state";
 import { validateMermaidSource } from "@tidaltolabs/markdown-mermaid";
-import { splitStreamingMarkdown, type StreamSegment } from "@tidaltolabs/markdown-stream";
+import {
+  parseRichStreamSegments,
+  type RichStreamSegment,
+} from "@tidaltolabs/markdown-stream";
 import { exportTableData } from "@tidaltolabs/table-export";
 import { computed } from "vue";
 
-const props = defineProps<{
-  content: string;
-  isStreaming: boolean;
-  chartsById: Record<string, ChartArtifactView>;
-  evidenceTables: EvidenceTableView[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    content: string;
+    isStreaming: boolean;
+    chartsById: Record<string, ChartArtifactView>;
+    evidenceTables: EvidenceTableView[];
+    customArtifactsById?: Record<string, CustomArtifactView>;
+  }>(),
+  {
+    customArtifactsById: () => ({}),
+  }
+);
 
-const segments = computed<StreamSegment[]>(() => {
+const segments = computed<RichStreamSegment[]>(() => {
   if (!props.content) return [];
-  return splitStreamingMarkdown(props.content, {
+  return parseRichStreamSegments(props.content, {
     isStreaming: props.isStreaming,
     extractTables: true,
-    anchorMatchers: [
-      {
-        anchorType: "chart",
-        pattern: /^\[\[chart:([A-Za-z0-9_-]+)\]\]$/,
-        partialPattern: /^\[\[chart:[A-Za-z0-9_-]*$/,
-        extract: (match) => ({ targetId: match[1] ?? "" }),
-      },
-    ],
   });
 });
 
-function getChartForSegment(seg: StreamSegment): ChartArtifactView | null {
-  if (seg.type !== "anchor") return null;
-  const chartId = seg.targetId;
-  return chartId ? (props.chartsById[chartId] ?? null) : null;
+function getChartForSegment(seg: RichStreamSegment): ChartArtifactView | null {
+  if (seg.type !== "anchor" || seg.anchorKind !== "chart") return null;
+  return seg.targetId ? (props.chartsById[seg.targetId] ?? null) : null;
+}
+
+function getArtifactForSegment(seg: RichStreamSegment): CustomArtifactView | null {
+  if (seg.type !== "anchor" || seg.anchorKind !== "artifact") return null;
+  return seg.targetId ? (props.customArtifactsById[seg.targetId] ?? null) : null;
+}
+
+function getKpiItems(art: CustomArtifactView | null): Array<Record<string, unknown>> {
+  if (!art || !Array.isArray(art.data.items)) return [];
+  return art.data.items.filter(
+    (it): it is Record<string, unknown> => Boolean(it && typeof it === "object")
+  );
 }
 
 function getMermaidCheck(code: string | null | undefined) {
@@ -54,7 +70,11 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
 <template>
   <section class="markdown-view" data-testid="streaming-markdown">
     <template v-for="seg in segments" :key="seg.key">
-      <div v-if="seg.type === 'anchor'" class="chart-card" :data-chart-id="seg.targetId">
+      <div
+        v-if="seg.type === 'anchor' && seg.anchorKind === 'chart'"
+        class="chart-card"
+        :data-chart-id="seg.targetId"
+      >
         <div class="chart-title">
           图表证据：{{ getChartForSegment(seg)?.title ?? `[[chart:${seg.targetId}]]` }}
         </div>
@@ -68,11 +88,59 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
           JSON.stringify(getChartForSegment(seg)?.option, null, 2)
         }}</pre>
       </div>
+
+      <div
+        v-else-if="seg.type === 'anchor' && seg.anchorKind === 'artifact'"
+        class="artifact-card"
+        data-testid="custom-artifact-card"
+        :data-artifact-id="seg.targetId"
+      >
+        <div class="artifact-header">
+          <span class="artifact-title">
+            {{ getArtifactForSegment(seg)?.title || `自定义交付物 ${seg.targetId}` }}
+          </span>
+          <span class="artifact-type-badge">
+            {{ getArtifactForSegment(seg)?.artifactType ?? seg.artifactType ?? "custom" }}
+          </span>
+        </div>
+        <div v-if="getKpiItems(getArtifactForSegment(seg)).length > 0" class="kpi-grid">
+          <div
+            v-for="(item, kIdx) in getKpiItems(getArtifactForSegment(seg))"
+            :key="kIdx"
+            class="kpi-cell"
+          >
+            <div class="kpi-label">{{ item.label }}</div>
+            <div class="kpi-value">{{ item.value }}</div>
+            <small v-if="item.trend" class="kpi-trend">{{ item.trend }}</small>
+          </div>
+        </div>
+        <pre v-else-if="getArtifactForSegment(seg)" class="chart-option">{{
+          JSON.stringify(getArtifactForSegment(seg)?.data, null, 2)
+        }}</pre>
+      </div>
+
+      <div v-else-if="seg.type === 'mermaid'" class="chart-card" data-testid="mermaid-preview">
+        <div class="chart-title">
+          Mermaid 校验：{{ getMermaidCheck(seg.code)?.ok ? "通过" : "异常" }}
+        </div>
+        <pre class="chart-option">{{ seg.code }}</pre>
+      </div>
+
+      <div v-else-if="seg.type === 'echarts'" class="chart-card">
+        <div class="chart-title">ECharts 配置围栏</div>
+        <pre class="chart-option">{{ seg.code }}</pre>
+      </div>
+
       <div v-else-if="seg.type === 'table'" class="md-block">
         <pre class="md-text">{{ seg.raw }}</pre>
       </div>
-      <div v-else class="md-block">
-        <div class="md-text">{{ seg.type === "markdown" ? seg.renderSource : seg.raw }}</div>
+
+      <div v-else-if="seg.type === 'custom_fence'" class="md-block">
+        <pre class="md-text">{{ seg.code }}</pre>
+      </div>
+
+      <div v-else-if="seg.type === 'markdown'" class="md-block">
+        <div class="md-text">{{ seg.renderSource }}</div>
       </div>
     </template>
 
@@ -132,6 +200,54 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
   font-size: 13px;
   color: #1e40af;
   margin-bottom: 6px;
+}
+.artifact-card {
+  border: 1px solid #c7d2fe;
+  background: #eef2ff;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.artifact-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.artifact-title {
+  font-weight: 600;
+  font-size: 13px;
+  color: #3730a3;
+}
+.artifact-type-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e0e7ff;
+  color: #4338ca;
+}
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+.kpi-cell {
+  background: #fff;
+  border: 1px solid #e0e7ff;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.kpi-label {
+  font-size: 11px;
+  color: #64748b;
+}
+.kpi-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: #1e1b4b;
+}
+.kpi-trend {
+  font-size: 11px;
+  color: #059669;
 }
 .chart-option {
   margin: 0;

@@ -3,6 +3,7 @@ import { ref } from "vue";
 import { useAgentWorkbench } from "../composables/useAgentWorkbench.js";
 import { DEMO_SCENARIOS, type DemoScenarioMeta } from "../mock/mockFetch.js";
 import AsyncTaskPanel from "./AsyncTaskPanel.vue";
+import AuditObserverPanel from "./AuditObserverPanel.vue";
 import HitlPromptCard from "./HitlPromptCard.vue";
 import StepTimeline from "./StepTimeline.vue";
 import StreamingMarkdownView from "./StreamingMarkdownView.vue";
@@ -12,13 +13,19 @@ const {
   backendMode,
   remoteBaseUrl,
   conversationUid,
+  conversations,
+  turnAudits,
+  toolAudits,
   logs,
   reconnectEvents,
   turnState,
   taskBoardState,
   isStreaming,
   turnController,
+  selectConversation,
+  refreshAudits,
   sendMessage,
+  submitHitlForm,
   resumeIfActive,
   cancelCurrentRun,
   cancelTask,
@@ -42,6 +49,10 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
   if (!resolution) return;
   await sendMessage(`审批响应: ${optionId}`, resolution);
 }
+
+async function handleHitlFormResolve(values: Record<string, unknown>): Promise<void> {
+  await submitHitlForm(values);
+}
 </script>
 
 <template>
@@ -62,6 +73,22 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
         <button type="button" class="action-btn" @click="resumeIfActive">探测续流</button>
       </div>
     </header>
+
+    <section v-if="conversations.length > 0" class="conv-bar">
+      <span class="conv-bar-label">会话历史/快照：</span>
+      <button
+        v-for="c in conversations"
+        :key="c.conversationUid"
+        type="button"
+        class="conv-tab"
+        :class="{ active: c.conversationUid === conversationUid }"
+        data-testid="conv-tab"
+        :data-conv-id="c.conversationUid"
+        @click="selectConversation(c.conversationUid)"
+      >
+        {{ c.title }}
+      </button>
+    </section>
 
     <section class="scenarios">
       <button
@@ -94,12 +121,14 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
           v-if="turnState.pendingHitl && turnState.status === 'awaiting_hitl'"
           :request="turnState.pendingHitl"
           @resolve="handleHitlResolve"
+          @resolve-form="handleHitlFormResolve"
         />
 
         <StreamingMarkdownView
-          :content="turnState.status === 'completed' ? turnState.cleanContent : turnState.content"
+          :content="turnState.status === 'completed' || turnState.status === 'awaiting_hitl' ? turnState.cleanContent : turnState.content"
           :is-streaming="isStreaming"
           :charts-by-id="turnState.chartsById"
+          :custom-artifacts-by-id="turnState.customArtifactsById"
           :evidence-tables="turnState.evidenceTables"
         />
 
@@ -116,6 +145,12 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
 
       <aside class="side-col">
         <AsyncTaskPanel :board="taskBoardState" @cancel-task="cancelTask" />
+
+        <AuditObserverPanel
+          :turn-audits="turnAudits"
+          :tool-audits="toolAudits"
+          @refresh="refreshAudits"
+        />
 
         <div class="log-box">
           <div class="log-title">续流与网络日志（重连 {{ reconnectEvents.length }} 次）</div>
@@ -140,7 +175,7 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
   align-items: center;
   border-bottom: 1px solid #e2e8f0;
   padding-bottom: 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .topbar h1 {
   margin: 0 0 4px;
@@ -156,6 +191,32 @@ async function handleHitlResolve(optionId: string, approved: boolean): Promise<v
   padding: 4px 8px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
+}
+.conv-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.conv-bar-label {
+  color: #475569;
+  font-weight: 600;
+}
+.conv-tab {
+  padding: 4px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+}
+.conv-tab.active {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  font-weight: 600;
 }
 .scenarios {
   display: grid;

@@ -1,25 +1,34 @@
 import {
   AgentClient,
   SessionStorageSeqStore,
+  type ConversationSummary,
+  type HitlResolution,
   type StreamReconnectEvent,
 } from "@tidaltolabs/agent-client";
+import type { ToolAuditRecord, TurnAuditRecord } from "@tidaltolabs/agent-protocol";
 import {
   TaskBoardController,
   TurnController,
+  normalizeConversationTurns,
+  type SessionTurnItem,
   type TaskBoardState,
   type TurnViewState,
 } from "@tidaltolabs/agent-state";
-import { computed, onUnmounted, ref, shallowRef } from "vue";
+import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
 
 /**
- * Vue 3 组合式工作台适配器（仅几十行胶水代码即完成断流续流、事件归约与任务看板对接）。
- * 其他前端框架（React / Svelte / Solid）可直接照此模式封装 hooks/stores。
+ * Vue 3 组合式工作台适配器（仅百余行胶水代码即完成断流续流、历史快照水合、自定义交付物、动态表单 HITL、任务看板与双审计台账对接）。
+ * React / Svelte / Solid 项目可直接照此模式封装 hooks/stores。
  */
 export function useAgentWorkbench() {
   const backendMode = ref<"mock" | "remote">("mock");
   const remoteBaseUrl = ref<string>("http://127.0.0.1:8000");
   const conversationUid = ref<string>("conv_demo_1");
+  const conversations = ref<ConversationSummary[]>([]);
+  const historyTurns = ref<SessionTurnItem[]>([]);
+  const turnAudits = ref<TurnAuditRecord[]>([]);
+  const toolAudits = ref<ToolAuditRecord[]>([]);
   const logs = ref<string[]>([]);
   const reconnectEvents = ref<StreamReconnectEvent[]>([]);
 
@@ -75,6 +84,23 @@ export function useAgentWorkbench() {
     taskBoardState.value = snap;
   });
 
+  async function loadConversations(): Promise<void> {
+    const client = getClient();
+    conversations.value = await client.listConversations();
+  }
+
+  async function refreshAudits(): Promise<void> {
+    const client = getClient();
+    const [turns, tools] = await Promise.all([client.listTurnAudits(), client.listToolAudits()]);
+    turnAudits.value = turns;
+    toolAudits.value = tools;
+  }
+
+  onMounted(() => {
+    void loadConversations().catch(() => undefined);
+    void refreshAudits().catch(() => undefined);
+  });
+
   onUnmounted(() => {
     unsubTurn();
     unsubTasks();
@@ -84,9 +110,43 @@ export function useAgentWorkbench() {
 
   const isStreaming = computed(() => turnState.value.status === "streaming");
 
+  async function selectConversation(targetCid: string): Promise<void> {
+    abortCtrl?.abort();
+    abortCtrl = new AbortController();
+    conversationUid.value = targetCid;
+    turnController.reset();
+
+    const client = getClient();
+    const detail = await client.getConversationDetail(targetCid);
+    const normalized = normalizeConversationTurns(detail.messages);
+    historyTurns.value = normalized;
+
+    // 从最近一条包含 snapshot 的助手消息直接水合工作台渲染状态
+    const latestAssistantMsg = [...detail.messages]
+      .reverse()
+      .find((m) => m.role === "assistant" && m.metadata?.turnSnapshot);
+    const rawSnapshot = latestAssistantMsg?.metadata?.turnSnapshot as Parameters<
+      TurnController["hydrate"]
+    >[0] | undefined;
+    if (rawSnapshot) {
+      turnController.hydrate(rawSnapshot);
+    }
+
+    appendLog(`切换会话 ${targetCid} -> 水合 ${normalized.length} 条历史消息`);
+    if (detail.activeRunId) {
+      await turnController.resumeIfActive(client, targetCid, {
+        signal: abortCtrl.signal,
+        onReconnect: (ev) => {
+          reconnectEvents.value = [...reconnectEvents.value, ev];
+          appendLog(`会话切换恢复重连 #${ev.attempt} (afterSeq=${ev.afterSeq})`);
+        },
+      });
+    }
+  }
+
   async function sendMessage(
     message: string,
-    hitlResolution?: { requestId: string; selectedOptionId: string; approved?: boolean }
+    hitlResolution?: HitlResolution
   ): Promise<void> {
     abortCtrl?.abort();
     abortCtrl = new AbortController();
@@ -111,7 +171,17 @@ export function useAgentWorkbench() {
         appendLog(`客户端自动重连 #${ev.attempt} (携带 ?afterSeq=${ev.afterSeq})`);
       },
     });
-    await taskBoardController.refresh(client, cid).catch(() => undefined);
+    await Promise.all([
+      taskBoardController.refresh(client, cid).catch(() => undefined),
+      loadConversations().catch(() => undefined),
+      refreshAudits().catch(() => undefined),
+    ]);
+  }
+
+  async function submitHitlForm(values: Record<string, unknown>): Promise<void> {
+    const resolution = turnController.buildFormHitlResolution(values);
+    if (!resolution) return;
+    await sendMessage("提交结构化表单配置", resolution);
   }
 
   async function resumeIfActive(): Promise<string | null> {
@@ -144,6 +214,10 @@ export function useAgentWorkbench() {
     backendMode,
     remoteBaseUrl,
     conversationUid,
+    conversations,
+    historyTurns,
+    turnAudits,
+    toolAudits,
     logs,
     reconnectEvents,
     turnState,
@@ -151,7 +225,11 @@ export function useAgentWorkbench() {
     isStreaming,
     turnController,
     taskBoardController,
+    loadConversations,
+    selectConversation,
+    refreshAudits,
     sendMessage,
+    submitHitlForm,
     resumeIfActive,
     cancelCurrentRun,
     cancelTask,

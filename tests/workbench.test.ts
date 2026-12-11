@@ -119,4 +119,52 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(mdW.find('[data-testid="export-csv-btn"]').exists()).toBe(true);
     expect(mdW.find('[data-testid="export-xlsx-btn"]').exists()).toBe(true);
   });
+
+  it("支持第 18 类 custom_artifact（replace + merge）及 [[artifact:...]] 原位卡片渲染", async () => {
+    const wrapper = mount(AgentWorkbench);
+
+    await wrapper.get('[data-scenario-id="custom_artifact_card"]').trigger("click");
+    await waitForSettled();
+
+    const card = wrapper.get('[data-testid="custom-artifact-card"][data-artifact-id="kpi_q4"]');
+    expect(card.text()).toContain("Q4 核心业务指标交付物");
+    expect(card.text()).toContain("¥1,240 万");
+    expect(card.text()).toContain("网关可用率");
+  });
+
+  it("支持 HitlRequestPayload(kind=form) 动态表单填写与提交回执", async () => {
+    const wrapper = mount(AgentWorkbench);
+
+    await wrapper.get('[data-scenario-id="hitl_form"]').trigger("click");
+    await waitForSettled();
+
+    const form = wrapper.get('[data-testid="hitl-form"]');
+    await form.get('[data-field-name="channel"]').setValue("email");
+    await form.get('[data-field-name="threshold"]').setValue("120");
+    await form.trigger("submit.prevent");
+    await waitForSettled();
+
+    expect(wrapper.text()).toContain("已完成告警策略保存");
+    expect(wrapper.text()).toContain("email");
+    expect(wrapper.text()).toContain("120");
+  });
+
+  it("支持切换历史会话并无损水合 TurnSnapshot 与查看双审计台账", async () => {
+    const wrapper = mount(AgentWorkbench);
+    await waitForSettled();
+
+    // 验证 AuditObserverPanel 默认已加载种子轮次与拦截审计
+    const auditPanel = wrapper.get('[data-testid="audit-observer-panel"]');
+    expect(auditPanel.text()).toContain("run_hist_0");
+    await auditPanel.get('[data-testid="audit-tab-tools"]').trigger("click");
+    expect(auditPanel.text()).toContain("drop_warehouse_table");
+    expect(auditPanel.text()).toContain("blocked");
+
+    // 切换至历史快照示例会话，验证图表与自定义交付物一键水合恢复
+    await wrapper.get('[data-conv-id="conv_hist_snapshot"]').trigger("click");
+    await waitForSettled();
+
+    expect(wrapper.get('[data-testid="custom-artifact-card"][data-artifact-id="kpi_hist"]').text()).toContain("99.98%");
+    expect(wrapper.get('[data-chart-id="hist_latency"]').text()).toContain("近 7 日网关 P95 响应延迟");
+  });
 });
