@@ -1,6 +1,6 @@
 # TidaltoLabs Agent Web Demo (`agent-web-demo`)
 
-> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用数十行框架适配代码接通 `@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 与 `markdown-kit` 流式渲染。React / Svelte / Solid 项目可直接照抄 `src/composables/useAgentWorkbench.ts` 的订阅模型封装 Hooks/Stores。
+> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用数十行框架适配代码接通 `@tidaltolabs/agent-client@^0.3.0`、`@tidaltolabs/agent-state@^0.3.0` 与 `markdown-kit`（`markdown-stream` / `markdown-mermaid` / `table-export`）流式渲染与一键导出。React / Svelte / Solid 项目可直接照抄 `src/composables/useAgentWorkbench.ts` 的订阅模型封装 Hooks/Stores。
 
 ---
 

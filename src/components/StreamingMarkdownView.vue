@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { ChartArtifactView, EvidenceTableView } from "@tidaltolabs/agent-state";
+import { validateMermaidSource } from "@tidaltolabs/markdown-mermaid";
 import { splitStreamingMarkdown, type StreamSegment } from "@tidaltolabs/markdown-stream";
+import { exportTableData } from "@tidaltolabs/table-export";
 import { computed } from "vue";
 
 const props = defineProps<{
@@ -31,6 +33,22 @@ function getChartForSegment(seg: StreamSegment): ChartArtifactView | null {
   const chartId = seg.targetId;
   return chartId ? (props.chartsById[chartId] ?? null) : null;
 }
+
+function getMermaidCheck(code: string | null | undefined) {
+  if (!code) return null;
+  return validateMermaidSource(code);
+}
+
+function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void {
+  const rowsAsArrays = tbl.rows.map((r) => (Array.isArray(r) ? r : tbl.columns.map((c) => r[c] ?? "")));
+  exportTableData({
+    format,
+    filename: tbl.title || tbl.tableId,
+    sheetName: tbl.scopeName ?? tbl.scopeCode ?? "证据明细",
+    headers: tbl.columns,
+    rows: rowsAsArrays,
+  });
+}
 </script>
 
 <template>
@@ -40,7 +58,13 @@ function getChartForSegment(seg: StreamSegment): ChartArtifactView | null {
         <div class="chart-title">
           图表证据：{{ getChartForSegment(seg)?.title ?? `[[chart:${seg.targetId}]]` }}
         </div>
-        <pre v-if="getChartForSegment(seg)" class="chart-option">{{
+        <div v-if="getChartForSegment(seg)?.diagramCode" class="mermaid-preview" data-testid="mermaid-preview">
+          <small>
+            Mermaid 校验：{{ getMermaidCheck(getChartForSegment(seg)?.diagramCode)?.ok ? "通过" : "异常" }}
+          </small>
+          <pre class="chart-option">{{ getChartForSegment(seg)?.diagramCode }}</pre>
+        </div>
+        <pre v-else-if="getChartForSegment(seg)" class="chart-option">{{
           JSON.stringify(getChartForSegment(seg)?.option, null, 2)
         }}</pre>
       </div>
@@ -53,7 +77,22 @@ function getChartForSegment(seg: StreamSegment): ChartArtifactView | null {
     </template>
 
     <div v-for="tbl in evidenceTables" :key="tbl.tableId" class="evidence-table" data-testid="evidence-table">
-      <div class="tbl-title">{{ tbl.title }}（共 {{ tbl.totalRows }} 行）</div>
+      <div class="tbl-header">
+        <div class="tbl-title">
+          {{ tbl.title }}（共 {{ tbl.totalRows }} 行）
+          <span v-if="tbl.scopeName || tbl.scopeCode" class="scope-tag">
+            {{ tbl.scopeName ?? tbl.scopeCode }}
+          </span>
+        </div>
+        <div class="tbl-actions">
+          <button type="button" class="exp-btn" data-testid="export-csv-btn" @click="handleExportTable(tbl, 'csv')">
+            导出 CSV
+          </button>
+          <button type="button" class="exp-btn" data-testid="export-xlsx-btn" @click="handleExportTable(tbl, 'xlsx')">
+            导出 XLSX
+          </button>
+        </div>
+      </div>
       <table>
         <thead>
           <tr>
@@ -106,10 +145,35 @@ function getChartForSegment(seg: StreamSegment): ChartArtifactView | null {
   padding: 10px 12px;
   background: #fff;
 }
+.tbl-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
 .tbl-title {
   font-weight: 600;
   font-size: 13px;
-  margin-bottom: 8px;
+}
+.scope-tag {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
+}
+.tbl-actions {
+  display: flex;
+  gap: 6px;
+}
+.exp-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background: #f8fafc;
+  cursor: pointer;
 }
 table {
   width: 100%;

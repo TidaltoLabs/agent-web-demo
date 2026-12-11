@@ -1,18 +1,34 @@
 <script setup lang="ts">
 import type { HitlRequestPayload } from "@tidaltolabs/agent-protocol";
+import { computed } from "vue";
 
-defineProps<{
+const props = defineProps<{
   request: HitlRequestPayload;
 }>();
 
 defineEmits<{
   resolve: [optionId: string, approved: boolean];
 }>();
+
+const KIND_LABELS: Record<HitlRequestPayload["kind"], string> = {
+  approval: "高风险操作审批",
+  clarification: "交互澄清",
+  disambiguation: "实体与指标消歧",
+  form: "结构化表单确认",
+};
+
+const badgeText = computed(() => {
+  const label = KIND_LABELS[props.request.kind] ?? "交互确认";
+  if (props.request.kind === "disambiguation" && props.request.entityType) {
+    return `${label} · ${props.request.entityType}`;
+  }
+  return label;
+});
 </script>
 
 <template>
   <section class="hitl-card" data-testid="hitl-card">
-    <div class="hitl-badge">人机协同确认（{{ request.kind === "approval" ? "高风险操作审批" : "交互澄清" }}）</div>
+    <div class="hitl-badge">人机协同确认（{{ badgeText }}）</div>
     <p class="hitl-prompt">{{ request.prompt }}</p>
     <div class="hitl-options">
       <button

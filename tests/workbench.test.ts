@@ -69,4 +69,54 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(taskPanel.text()).toContain("succeeded");
     expect(taskPanel.text()).toContain("Q4增长复盘专项报告.md");
   });
+
+  it("支持 4 类 HITL 消歧卡、Mermaid 校验预览与证据表 CSV/XLSX 导出按钮", async () => {
+    const HitlPromptCard = (await import("../src/components/HitlPromptCard.vue")).default;
+    const StreamingMarkdownView = (await import("../src/components/StreamingMarkdownView.vue")).default;
+
+    const hitlW = mount(HitlPromptCard, {
+      props: {
+        request: {
+          requestId: "req_dis",
+          kind: "disambiguation",
+          entityType: "组织机构",
+          prompt: "请选择厂区",
+          options: [{ id: "o1", label: "第一采油厂" }],
+        },
+      },
+    });
+    expect(hitlW.text()).toContain("实体与指标消歧 · 组织机构");
+
+    const mdW = mount(StreamingMarkdownView, {
+      props: {
+        content: "流程如下：\n[[chart:m1]]",
+        isStreaming: false,
+        chartsById: {
+          m1: {
+            chartId: "m1",
+            chartType: "mermaid",
+            title: "调度架构图",
+            option: {},
+            diagramCode: "flowchart LR\n  A[接入] --> B[落库]",
+          },
+        },
+        evidenceTables: [
+          {
+            tableId: "t1",
+            title: "厂区明细",
+            scopeCode: "org.oil1",
+            scopeName: "第一采油厂域",
+            columns: ["厂区", "产量"],
+            rows: [["一厂", 100]],
+            totalRows: 1,
+            truncated: false,
+          },
+        ],
+      },
+    });
+    expect(mdW.get('[data-testid="mermaid-preview"]').text()).toContain("Mermaid 校验：通过");
+    expect(mdW.get('[data-testid="evidence-table"]').text()).toContain("第一采油厂域");
+    expect(mdW.find('[data-testid="export-csv-btn"]').exists()).toBe(true);
+    expect(mdW.find('[data-testid="export-xlsx-btn"]').exists()).toBe(true);
+  });
 });
