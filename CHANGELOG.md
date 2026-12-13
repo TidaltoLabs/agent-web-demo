@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.3] - 2026-12-13
+
+### Added & Changed
+- 依赖升级对齐 `@tidaltolabs/agent-{protocol,client,state}@^1.0.0-beta.3`（私有参考样板同步升级为 `1.0.0-beta.3`），功能与交互逻辑与 `v1.0.0-beta.2` 保持一致。
+
 ## [1.0.0-beta.2] - 2026-12-13
 
 ### Added & Changed
