@@ -1,6 +1,10 @@
+import { AgentClient } from "@tidaltolabs/agent-client";
+import { isAllowedTransition } from "@tidaltolabs/agent-protocol";
+import { TurnController } from "@tidaltolabs/agent-state";
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import AgentWorkbench from "../src/components/AgentWorkbench.vue";
+import { DEMO_SCENARIOS, createMockAgentFetch } from "../src/mock/mockFetch.js";
 
 async function waitForSettled(): Promise<void> {
   for (let i = 0; i < 20; i += 1) {
@@ -120,7 +124,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(mdW.find('[data-testid="export-xlsx-btn"]').exists()).toBe(true);
   });
 
-  it("支持第 18 类 custom_artifact（replace + merge）及 [[artifact:...]] 原位卡片渲染", async () => {
+  it("支持扩展事件 custom_artifact（replace + merge）及 [[artifact:...]] 原位卡片渲染", async () => {
     const wrapper = mount(AgentWorkbench);
 
     await wrapper.get('[data-scenario-id="custom_artifact_card"]').trigger("click");
@@ -166,5 +170,136 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
 
     expect(wrapper.get('[data-testid="custom-artifact-card"][data-artifact-id="kpi_hist"]').text()).toContain("99.98%");
     expect(wrapper.get('[data-chart-id="hist_latency"]').text()).toContain("近 7 日网关 P95 响应延迟");
+  });
+
+  it("自动过滤隐藏元工具，支持 LT 12 态实时跃迁轨及 synthesis/重试/脱敏/重置展示", async () => {
+    const wrapper = mount(AgentWorkbench);
+
+    // 验证 hidden/isMeta 探测步已被 getVisibleSteps 过滤且 Subagent 明细完整
+    await wrapper.get('[data-scenario-id="tools_subagent_chart"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.find('[data-step-id="st_meta_hidden"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("query_product_revenue");
+    expect(wrapper.text()).toContain("64ms");
+
+    // 演练 12 态 LT 跃迁与韧性场景（warn / retries / masked / content_reset / synthesis）
+    await wrapper.get('[data-scenario-id="lt_resilience_synthesis"]').trigger("click");
+    await waitForSettled();
+
+    expect(wrapper.get('[data-testid="topbar-lt-phase"]').text()).toBe("done");
+    expect(wrapper.find('[data-step-id="st_meta_probe"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="step-masked-badge"]').text()).toContain("已脱敏");
+    expect(wrapper.get('[data-testid="step-retry-badge"]').text()).toContain("重试 1 次");
+    expect(wrapper.get('[data-step-id="st_resilient_sql"] .status-pill').text()).toBe("警告");
+    // 旧草稿已被 content_reset 清除，保留降级 synthesis 结论
+    expect(wrapper.text()).not.toContain("旧草稿内容");
+    expect(wrapper.text()).toContain("降级综合收口");
+
+    // 切换至 LT 跃迁轨页签，核验 synthesis 状态跃迁记录完整落盘展示
+    await wrapper.get('[data-testid="audit-tab-lt"]').trigger("click");
+    const ltPanelText = wrapper.get('[data-testid="lt-transition-list"]').text();
+    expect(ltPanelText).toContain("act_tools -> synthesis");
+    expect(ltPanelText).toContain("synthesis -> finalize");
+    expect(ltPanelText).toContain("finalize -> done");
+
+    // 核验 mock 真实解析了 done/step_end 写入轮次与工具双审计台账（非零 token/耗时 + masked + retryCount）
+    await wrapper.get('[data-testid="audit-tab-turns"]').trigger("click");
+    expect(wrapper.get('[data-testid="audit-observer-panel"]').text()).toContain("100ms · 178 tok");
+    await wrapper.get('[data-testid="audit-tab-tools"]').trigger("click");
+    expect(wrapper.get('[data-testid="audit-observer-panel"]').text()).toContain("query_sensitive_ledger");
+  });
+
+  it("支持 F5 冷启动恢复且全场景 phase_changed 严格遵循 LT 12 态合法跃迁与 seq 单调递增", async () => {
+    // 1. 验证初始 UI LT 阶段为空闲 "idle"
+    const mounted = mount(AgentWorkbench);
+    expect(mounted.get('[data-testid="topbar-lt-phase"]').text()).toBe("idle");
+
+    // 2. 验证 F5 冷启动恢复：服务端已有未读活跃运行，空白 TurnController(lastSeq=0) 调用 resumeIfActive 补齐全部增量
+    const mockFetch = createMockAgentFetch();
+    const startRes = await mockFetch("http://mock.local/runs", {
+      method: "POST",
+      body: JSON.stringify({
+        conversationUid: "conv_demo_1",
+        message: "分析 Q4 核心产品营收",
+      }),
+    });
+    expect(startRes.ok).toBe(true);
+
+    const client = new AgentClient({ baseUrl: "", fetchImpl: mockFetch });
+    const coldController = new TurnController();
+    const resumedRunId = await coldController.resumeIfActive(client, "conv_demo_1");
+    expect(resumedRunId).toBeTruthy();
+    const resumedState = coldController.getState();
+    expect(resumedState.status).toBe("completed");
+    expect(resumedState.phase).toBe("done");
+    expect(resumedState.cleanContent).toContain("Q4 营收分析结论");
+
+    // 3. 遍历全量剧本，验证每帧 seq 单调递增且所有 phase_changed 均满足 isAllowedTransition
+    const decoder = new TextDecoder();
+    for (const sc of DEMO_SCENARIOS) {
+      const scenarioFetch = createMockAgentFetch();
+      const postRes = await scenarioFetch("http://mock.local/runs", {
+        method: "POST",
+        body: JSON.stringify({ conversationUid: "conv_demo_1", message: sc.defaultPrompt }),
+      });
+      const { runId } = (await postRes.json()) as { runId: string };
+      let afterSeq = 0;
+      let sawDone = false;
+      const seenSeqs: number[] = [];
+
+      while (!sawDone) {
+        const streamRes = await scenarioFetch(
+          `http://mock.local/runs/${encodeURIComponent(runId)}/stream?afterSeq=${afterSeq}`
+        );
+        const rawText = decoder.decode(await streamRes.arrayBuffer());
+        const chunks = rawText.split("\n\n").filter((c) => c.trim().length > 0);
+        expect(chunks.length).toBeGreaterThan(0);
+
+        for (const chunk of chunks) {
+          const eventLine = chunk.split("\n").find((l) => l.startsWith("event: "));
+          const dataLine = chunk.split("\n").find((l) => l.startsWith("data: "));
+          expect(eventLine).toBeTruthy();
+          expect(dataLine).toBeTruthy();
+          const eventName = eventLine!.slice(7).trim();
+          const payload = JSON.parse(dataLine!.slice(6)) as Record<string, unknown>;
+          const seq = Number(payload.seq);
+          expect(seq).toBe(afterSeq + 1);
+          seenSeqs.push(seq);
+          afterSeq = seq;
+
+          if (eventName === "phase_changed") {
+            const fromPhase = String(payload.fromPhase);
+            const toPhase = String(payload.toPhase);
+            expect(isAllowedTransition(fromPhase, toPhase)).toBe(true);
+          }
+          if (eventName === "done") {
+            sawDone = true;
+          }
+        }
+      }
+      expect(sawDone).toBe(true);
+      expect(seenSeqs.length).toBeGreaterThan(0);
+
+      if (sc.id === "lt_resilience_synthesis") {
+        const turnsRes = await scenarioFetch("http://mock.local/audits/turns");
+        const turnsData = (await turnsRes.json()) as Array<Record<string, unknown>>;
+        const latestTurn = turnsData[0]!;
+        expect(latestTurn.finishReason).toBe("circuit_breaker");
+        expect(latestTurn.promptTokens).toBe(110);
+        expect(latestTurn.completionTokens).toBe(68);
+        expect(latestTurn.totalTokens).toBe(178);
+        expect(latestTurn.totalSteps).toBe(2);
+        expect(latestTurn.compactedLayers).toEqual(["L1"]);
+        expect(latestTurn.trippedScopes).toEqual(["tool:query_sensitive_ledger"]);
+
+        const toolsRes = await scenarioFetch("http://mock.local/audits/tools");
+        const toolsData = (await toolsRes.json()) as Array<Record<string, unknown>>;
+        const maskedTool = toolsData.find((t) => t.toolName === "query_sensitive_ledger");
+        expect(maskedTool).toBeDefined();
+        expect(maskedTool!.masked).toBe(true);
+        expect(maskedTool!.retryCount).toBe(1);
+        expect(maskedTool!.status).toBe("warn");
+      }
+    }
   });
 });

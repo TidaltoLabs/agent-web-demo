@@ -19,6 +19,7 @@ const {
   logs,
   reconnectEvents,
   turnState,
+  visibleSteps,
   taskBoardState,
   isStreaming,
   turnController,
@@ -60,7 +61,11 @@ async function handleHitlFormResolve(values: Record<string, unknown>): Promise<v
     <header class="topbar">
       <div>
         <h1>TidaltoLabs Agent Kit · Vue 3 样板控制台</h1>
-        <small>Session: {{ conversationUid }} ｜ 状态: {{ turnState.status }} ｜ lastSeq: {{ turnState.lastSeq }}</small>
+        <small>
+          Session: {{ conversationUid }} ｜ 状态: {{ turnState.status }}
+          ｜ LT 阶段: <strong data-testid="topbar-lt-phase">{{ turnState.phase ?? "idle" }}</strong>
+          ｜ lastSeq: {{ turnState.lastSeq }}
+        </small>
       </div>
       <div class="mode-switch">
         <label>
@@ -69,7 +74,7 @@ async function handleHitlFormResolve(values: Record<string, unknown>): Promise<v
         <label>
           <input v-model="backendMode" type="radio" value="remote" /> 真实服务端
         </label>
-        <input v-if="backendMode === 'remote'" v-model="remoteBaseUrl" class="url-input" placeholder="http://127.0.0.1:8000" />
+        <input v-if="backendMode === 'remote'" v-model.lazy="remoteBaseUrl" class="url-input" placeholder="http://127.0.0.1:8000" />
         <button type="button" class="action-btn" @click="resumeIfActive">探测续流</button>
       </div>
     </header>
@@ -112,7 +117,7 @@ async function handleHitlFormResolve(values: Record<string, unknown>): Promise<v
         />
 
         <StepTimeline
-          :steps="turnState.steps"
+          :steps="visibleSteps"
           @toggle-step="(id) => turnController.toggleStep(id)"
           @expand-all="(exp) => turnController.setAllStepsExpanded(exp)"
         />
@@ -149,6 +154,8 @@ async function handleHitlFormResolve(values: Record<string, unknown>): Promise<v
         <AuditObserverPanel
           :turn-audits="turnAudits"
           :tool-audits="toolAudits"
+          :current-phase="turnState.phase"
+          :transitions="turnState.transitions"
           @refresh="refreshAudits"
         />
 

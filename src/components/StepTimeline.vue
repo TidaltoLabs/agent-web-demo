@@ -15,6 +15,7 @@ const statusLabelMap: Record<string, string> = {
   ok: "成功",
   cached: "缓存命中",
   blocked: "已拦截",
+  warn: "警告",
   error: "失败",
 };
 </script>
@@ -36,6 +37,10 @@ const statusLabelMap: Record<string, string> = {
           <small class="tool-tag">{{ step.toolName }}</small>
         </span>
         <span class="step-meta">
+          <span v-if="step.masked" class="masked-badge" data-testid="step-masked-badge">已脱敏</span>
+          <span v-if="step.retries && step.retries.length > 0" class="retry-badge" data-testid="step-retry-badge">
+            重试 {{ step.retries.length }} 次
+          </span>
           <span class="status-pill" :data-status="step.status">{{ statusLabelMap[step.status] ?? step.status }}</span>
           <span v-if="step.latencyMs !== undefined" class="latency">{{ step.latencyMs }}ms</span>
           <span>{{ step.expanded ? "▾" : "▸" }}</span>
@@ -44,12 +49,21 @@ const statusLabelMap: Record<string, string> = {
 
       <div v-show="step.expanded" class="step-detail">
         <p v-if="step.summary" class="step-summary">{{ step.summary }}</p>
+        <div v-if="step.retries && step.retries.length > 0" class="retry-list" data-testid="step-retry-list">
+          <div v-for="rt in step.retries" :key="rt.attempt" class="retry-row">
+            第 {{ rt.attempt }}/{{ rt.maxAttempts }} 次重试 [{{ rt.reasonCode }}]：{{ rt.reasonText }}
+            <span v-if="rt.fixHint" class="retry-hint">（{{ rt.fixHint }}）</span>
+          </div>
+        </div>
         <div v-if="step.subagentSteps.length > 0" class="subagent-list">
           <div class="subagent-caption">嵌套 Subagent 步骤（Depth=1）：</div>
           <div v-for="sub in step.subagentSteps" :key="sub.stepId" class="subagent-row">
             <span class="status-pill" :data-status="sub.status">{{ statusLabelMap[sub.status] ?? sub.status }}</span>
             <span class="sub-agent-name">[{{ sub.subagentTitle }}]</span>
+            <span v-if="sub.toolName" class="tool-tag">{{ sub.toolName }}</span>
             <span class="sub-title">{{ sub.title }}</span>
+            <span v-if="sub.latencyMs !== undefined && sub.latencyMs !== null" class="latency">{{ sub.latencyMs }}ms</span>
+            <code v-if="sub.argsSummary && Object.keys(sub.argsSummary).length > 0" class="sub-args">{{ JSON.stringify(sub.argsSummary) }}</code>
             <span v-if="sub.summary" class="sub-summary">— {{ sub.summary }}</span>
           </div>
         </div>
@@ -126,6 +140,41 @@ const statusLabelMap: Record<string, string> = {
 .status-pill[data-status="running"] {
   background: #dbeafe;
   color: #1d4ed8;
+}
+.status-pill[data-status="warn"] {
+  background: #fef3c7;
+  color: #92400e;
+}
+.masked-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f3e8ff;
+  color: #6b21a8;
+  font-size: 11px;
+}
+.retry-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #9a3412;
+  font-size: 11px;
+}
+.retry-list {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fff7ed;
+  color: #9a3412;
+}
+.retry-hint {
+  color: #64748b;
+}
+.sub-args {
+  font-size: 11px;
+  color: #475569;
+  background: #f1f5f9;
+  padding: 1px 4px;
+  border-radius: 4px;
 }
 .step-detail {
   padding: 0 12px 10px;

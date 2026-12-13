@@ -55,8 +55,19 @@ function getMermaidCheck(code: string | null | undefined) {
   return validateMermaidSource(code);
 }
 
+function toRowCells(tbl: EvidenceTableView, row: unknown): unknown[] {
+  if (Array.isArray(row)) {
+    return row;
+  }
+  if (row && typeof row === "object") {
+    const record = row as Record<string, unknown>;
+    return tbl.columns.map((col) => record[col] ?? "");
+  }
+  return [row];
+}
+
 function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void {
-  const rowsAsArrays = tbl.rows.map((r) => (Array.isArray(r) ? r : tbl.columns.map((c) => r[c] ?? "")));
+  const rowsAsArrays = tbl.rows.map((r) => toRowCells(tbl, r));
   exportTableData({
     format,
     filename: tbl.title || tbl.tableId,
@@ -169,7 +180,7 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
         </thead>
         <tbody>
           <tr v-for="(row, rIdx) in tbl.rows" :key="rIdx">
-            <td v-for="(cell, cIdx) in row" :key="cIdx">{{ cell }}</td>
+            <td v-for="(cell, cIdx) in toRowCells(tbl, row)" :key="cIdx">{{ cell }}</td>
           </tr>
         </tbody>
       </table>

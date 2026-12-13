@@ -1,6 +1,7 @@
 import type { ConversationSummary } from "@tidaltolabs/agent-client";
 import {
   formatSseFrame,
+  parseSseFrame,
   type AsyncTaskRecord,
   type CanonicalMessage,
   type ToolAuditRecord,
@@ -14,7 +15,8 @@ export type DemoScenarioId =
   | "hitl_approval"
   | "async_report"
   | "custom_artifact_card"
-  | "hitl_form";
+  | "hitl_form"
+  | "lt_resilience_synthesis";
 
 export interface DemoScenarioMeta {
   id: DemoScenarioId;
@@ -52,13 +54,19 @@ export const DEMO_SCENARIOS: DemoScenarioMeta[] = [
     id: "custom_artifact_card",
     label: "开放自定义交付物卡片",
     defaultPrompt: "生成 Q4 指标交付物卡片并支持增量 merge 合并",
-    description: "演示第 18 类事件 custom_artifact（replace + merge）与 [[artifact:kpi_grid:kpi_q4]] 锚点渲染",
+    description: "演示 19 类 SSE v1 协议中的扩展事件 custom_artifact（replace + merge）与 [[artifact:kpi_grid:kpi_q4]] 锚点渲染",
   },
   {
     id: "hitl_form",
     label: "结构化动态表单 HITL",
     defaultPrompt: "打开告警阈值配置表单进行人工确认",
     description: "演示 HitlRequestPayload(kind=form) 渲染 select/number/boolean/text 动态表单并回传提交",
+  },
+  {
+    id: "lt_resilience_synthesis",
+    label: "LT 12 态韧性跃迁与 synthesis",
+    defaultPrompt: "演练 12 态 phase_changed、工具重试 warn/脱敏、摘要重置与熔断进入 synthesis",
+    description: "完整演示 phase_changed、step_retry、masked、context_compacted、content_reset 与 circuit_breaker -> synthesis",
   },
 ];
 
@@ -126,6 +134,14 @@ function buildPresetHistorySnapshot(): TurnSnapshot {
     usage: { promptTokens: 88, completionTokens: 64, totalTokens: 152 },
     totalMs: 420,
     totalSteps: 1,
+    phase: "done",
+    transitions: [
+      { fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok", timestampMs: 4 },
+      { fromPhase: "route", toPhase: "reconcile", step: 0, reason: "mode_ready", timestampMs: 10 },
+      { fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "budget_ok", timestampMs: 22 },
+      { fromPhase: "call_llm", toPhase: "finalize", step: 1, reason: "answer_ready", timestampMs: 202 },
+      { fromPhase: "finalize", toPhase: "done", step: 1, reason: "completed", timestampMs: 212 },
+    ],
   };
 }
 
@@ -214,7 +230,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       providerId: "openai-compatible",
       system1Ready: true,
       guardVerdict: "allow",
-      guardSource: "system1",
+      guardSource: "decision_model",
       guardLatencyMs: 28,
       compactedLayers: [],
       trippedScopes: [],
@@ -282,6 +298,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     }
     if (hitlResolution || message.includes("定时")) return "hitl_approval";
     if (message.includes("表单") || message.includes("阈值")) return "hitl_form";
+    if (message.includes("synthesis") || message.includes("12 态") || message.includes("熔断")) {
+      return "lt_resilience_synthesis";
+    }
     if (message.includes("交付物") || message.includes("kpi") || message.includes("指标卡片")) {
       return "custom_artifact_card";
     }
@@ -404,7 +423,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         formatSseFrame("step_end", { seq: 5, stepId: "st_kpi", status: "ok", latencyMs: 55, summary: "已生成 3 项指标卡" }),
         formatSseFrame("content_delta", {
           seq: 6,
-          delta: "## Q4 自定义交付物输出\n\n以下指标卡通过标准第 18 类事件 `custom_artifact` 下发并按锚点原位挂载：\n\n[[artifact:kpi_grid:kpi_q4]]\n\n支持任意宿主业务扩展自定义渲染组件。",
+          delta: "## Q4 自定义交付物输出\n\n以下指标卡通过 SSE v1 标准事件 `custom_artifact` 下发并按锚点原位挂载：\n\n[[artifact:kpi_grid:kpi_q4]]\n\n支持任意宿主业务扩展自定义渲染组件。",
         }),
         formatSseFrame("done", { seq: 7, finishReason: "stop", usage: { promptTokens: 52, completionTokens: 48 } }),
       ];
@@ -489,50 +508,142 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       ];
     }
 
+    if (scenario === "lt_resilience_synthesis") {
+      return [
+        formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("context_compacted", { seq: 4, layer: "L1", savedTokens: 640, beforeTokens: 3200, afterTokens: 2560 }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "budget_ok" }),
+        formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+        formatSseFrame("step_start", {
+          seq: 7,
+          stepId: "st_meta_probe",
+          toolName: "internal_probe",
+          title: "内部探测元工具",
+          hidden: true,
+          isMeta: true,
+        }),
+        formatSseFrame("step_end", { seq: 8, stepId: "st_meta_probe", status: "ok", latencyMs: 12 }),
+        formatSseFrame("step_start", {
+          seq: 9,
+          stepId: "st_resilient_sql",
+          toolName: "query_sensitive_ledger",
+          title: "查询告警台账（含脱敏与自愈重试）",
+        }),
+        formatSseFrame("step_retry", {
+          seq: 10,
+          stepId: "st_resilient_sql",
+          attempt: 1,
+          maxAttempts: 2,
+          reasonCode: "SCHEMA_REPAIRED",
+          reasonText: "字段别名自动修正后重试成功",
+          fixHint: "使用标准字段 metric_date",
+        }),
+        formatSseFrame("step_end", {
+          seq: 11,
+          stepId: "st_resilient_sql",
+          status: "warn",
+          masked: true,
+          latencyMs: 88,
+          summary: "已脱敏返回 12 条边界记录",
+        }),
+        formatSseFrame("content_delta", { seq: 12, delta: "旧草稿内容（将被 content_reset 清除）" }),
+        formatSseFrame("content_reset", { seq: 13, reason: "exit_gate_rewrite" }),
+        formatSseFrame("phase_changed", { seq: 14, fromPhase: "act_tools", toPhase: "synthesis", step: 2, reason: "breaker_open" }),
+        formatSseFrame("content_delta", {
+          seq: 15,
+          delta: "已通过 **synthesis** 降级综合收口：重试恢复正常且敏感字段已脱敏展示。",
+        }),
+        formatSseFrame("phase_changed", { seq: 16, fromPhase: "synthesis", toPhase: "finalize", step: 2, reason: "synthesized" }),
+        formatSseFrame("phase_changed", { seq: 17, fromPhase: "finalize", toPhase: "done", step: 2, reason: "circuit_breaker" }),
+        formatSseFrame("done", {
+          seq: 18,
+          finishReason: "circuit_breaker",
+          usage: { promptTokens: 110, completionTokens: 68, cachedTokens: 40 },
+          telemetry: { phase: "done", breakerTrippedScopes: ["tool:query_sensitive_ledger"] },
+        }),
+      ];
+    }
+
     if (scenario === "disconnect_resume") {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
         formatSseFrame("thinking_delta", { seq: 2, delta: "先确认断线重连游标（afterSeq）在多段传输间的幂等行为..." }),
-        formatSseFrame("step_start", { seq: 3, stepId: "st_probe", toolName: "probe_stream", title: "探测流通道" }),
-        formatSseFrame("step_end", { seq: 4, stepId: "st_probe", status: "ok", latencyMs: 65, summary: "断点续流恢复成功" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "budget_ok" }),
+        formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+        formatSseFrame("step_start", { seq: 7, stepId: "st_probe", toolName: "probe_stream", title: "探测流通道" }),
+        formatSseFrame("step_end", { seq: 8, stepId: "st_probe", status: "ok", latencyMs: 65, summary: "断点续流恢复成功" }),
+        formatSseFrame("phase_changed", { seq: 9, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "step_done" }),
+        formatSseFrame("phase_changed", { seq: 10, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "resumed" }),
         formatSseFrame("content_delta", {
-          seq: 5,
+          seq: 11,
           delta: "前半段文本已到达，随后连接在 seq=3 主动断开并由客户端携带 **?afterSeq=3** 自动续接。\n\n",
         }),
         formatSseFrame("content_delta", {
-          seq: 6,
+          seq: 12,
           delta: "这里是重连后无缝接续的后半段分析正文，无任何字句丢失或重复！",
         }),
-        formatSseFrame("done", { seq: 7, finishReason: "stop", usage: { promptTokens: 50, completionTokens: 64, cachedTokens: 40 } }),
+        formatSseFrame("phase_changed", { seq: 13, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+        formatSseFrame("phase_changed", { seq: 14, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+        formatSseFrame("phase_changed", { seq: 15, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+        formatSseFrame("done", {
+          seq: 16,
+          finishReason: "stop",
+          usage: { promptTokens: 50, completionTokens: 64, cachedTokens: 40 },
+          telemetry: { phase: "done" },
+        }),
       ];
     }
 
     return [
       formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-      formatSseFrame("thinking_delta", { seq: 2, delta: "问题涉及多维指标归因与明细对比，先启动数据子代理并行取数并生成图表。" }),
-      formatSseFrame("step_start", { seq: 3, stepId: "step_parent", toolName: "subagent_call", title: "委派 Q4 营收子代理" }),
+      formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+      formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+      formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+      formatSseFrame("thinking_delta", { seq: 5, delta: "问题涉及多维指标归因与明细对比，先启动数据子代理并行取数并生成图表。" }),
+      formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+      formatSseFrame("step_start", {
+        seq: 7,
+        stepId: "st_meta_hidden",
+        toolName: "internal_meta_tool",
+        title: "隐藏元工具探测",
+        hidden: true,
+        isMeta: true,
+      }),
+      formatSseFrame("step_end", { seq: 8, stepId: "st_meta_hidden", status: "ok", latencyMs: 5 }),
+      formatSseFrame("step_start", { seq: 9, stepId: "step_parent", toolName: "subagent_call", title: "委派 Q4 营收子代理" }),
       formatSseFrame("subagent_step", {
-        seq: 4,
+        seq: 10,
         parentStepId: "step_parent",
         subagentId: "sub_analytics",
         subagentTitle: "指标分析子代理",
         stepId: "sub_1",
+        toolName: "query_product_revenue",
         status: "running",
         title: "裁剪 ToolPack (metrics/tables)",
+        argsSummary: { quarter: "2026-Q4" },
       }),
       formatSseFrame("subagent_step", {
-        seq: 5,
+        seq: 11,
         parentStepId: "step_parent",
         subagentId: "sub_analytics",
         subagentTitle: "指标分析子代理",
         stepId: "sub_1",
+        toolName: "query_product_revenue",
         status: "ok",
+        latencyMs: 64,
         title: "查询 Q4 季度各产品线营收",
         summary: "返回 3 个产品线明细，累计 ¥1,240 万",
+        argsSummary: { quarter: "2026-Q4" },
       }),
-      formatSseFrame("step_end", { seq: 6, stepId: "step_parent", status: "ok", latencyMs: 142, summary: "子代理已完成取数" }),
+      formatSseFrame("step_end", { seq: 12, stepId: "step_parent", status: "ok", latencyMs: 142, summary: "子代理已完成取数" }),
+      formatSseFrame("phase_changed", { seq: 13, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "step_done" }),
+      formatSseFrame("phase_changed", { seq: 14, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "budget_ok" }),
       formatSseFrame("chart", {
-        seq: 7,
+        seq: 15,
         chartId: "sales_q4",
         chartType: "bar",
         title: "Q4 各产品线营收对比（万元）",
@@ -542,7 +653,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         },
       }),
       formatSseFrame("evidence_table", {
-        seq: 8,
+        seq: 16,
         tableId: "tbl_q4",
         title: "Q4 营收结构明细表",
         columns: ["产品线", "营收（万元）", "同比增长"],
@@ -554,14 +665,17 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         totalRows: 3,
       }),
       formatSseFrame("content_delta", {
-        seq: 9,
+        seq: 17,
         delta: "## Q4 营收分析结论\n\n本季度累计实现营收 **1,240 万元**，其中 **AI 平台** 增速最快（+68.2%）。\n\n",
       }),
       formatSseFrame("content_delta", {
-        seq: 10,
+        seq: 18,
         delta: "[[chart:sales_q4]]\n\n上述汇总口径均已核验，可展开明细表或点击步骤查看完整取数轨迹。",
       }),
-      formatSseFrame("done", { seq: 11, finishReason: "stop", usage: { promptTokens: 120, completionTokens: 96, cachedTokens: 92 } }),
+      formatSseFrame("phase_changed", { seq: 19, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+      formatSseFrame("phase_changed", { seq: 20, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+      formatSseFrame("phase_changed", { seq: 21, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+      formatSseFrame("done", { seq: 22, finishReason: "stop", usage: { promptTokens: 120, completionTokens: 96, cachedTokens: 92 }, telemetry: { phase: "done" } }),
     ];
   }
 
@@ -570,55 +684,107 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return;
     }
     const ts = new Date().toISOString();
-    const isHitl = run.frames.some((f) => f.includes('"hitl_paused"'));
+    const parsedFrames = run.frames.map((raw) => parseSseFrame(raw));
+    const doneFrame = [...parsedFrames].reverse().find((f) => f.event === "done");
+    const donePayload = (doneFrame?.payload as Record<string, unknown> | undefined) ?? null;
+    const finishReason = typeof donePayload?.finishReason === "string" ? donePayload.finishReason : "stop";
+    const usage = (donePayload?.usage as Record<string, unknown> | undefined) ?? {};
+    const promptTokens = Number(usage.promptTokens ?? 0);
+    const completionTokens = Number(usage.completionTokens ?? 0);
+    const cachedTokens = Number(usage.cachedTokens ?? 0);
+    const telemetry = (donePayload?.telemetry as Record<string, unknown> | undefined) ?? {};
+    const breakerScopes = Array.isArray(telemetry.breakerTrippedScopes)
+      ? telemetry.breakerTrippedScopes.map(String)
+      : [];
+    const compactedLayers = parsedFrames
+      .filter((f) => f.event === "context_compacted")
+      .map((f) => String((f.payload as Record<string, unknown>).layer ?? "L1"));
+
+    const stepEndById = new Map<string, Record<string, unknown>>();
+    const retryByStepId = new Map<string, number>();
+    const stepStarts: Array<Record<string, unknown>> = [];
+    let subagentCount = 0;
+
+    for (const frame of parsedFrames) {
+      const payload = frame.payload as Record<string, unknown>;
+      if (frame.event === "step_start") {
+        stepStarts.push(payload);
+      } else if (frame.event === "step_end") {
+        const stepId = typeof payload.stepId === "string" ? payload.stepId : "";
+        if (stepId) stepEndById.set(stepId, payload);
+      } else if (frame.event === "step_retry") {
+        const sid = typeof payload.stepId === "string" ? payload.stepId : "";
+        if (sid) retryByStepId.set(sid, (retryByStepId.get(sid) ?? 0) + 1);
+      } else if (frame.event === "subagent_step") {
+        subagentCount += 1;
+      }
+    }
+
+    const totalLatency = Array.from(stepEndById.values()).reduce(
+      (sum, item) => sum + Number(item.latencyMs ?? 0),
+      0
+    );
+
+    const status =
+      finishReason === "hitl_paused"
+        ? "hitl_paused"
+        : finishReason === "error"
+          ? "failed"
+          : finishReason === "cancelled"
+            ? "cancelled"
+            : "succeeded";
+
     turnAudits.unshift({
       runId: run.runId,
       conversationUid: run.conversationUid,
       userId: "demo_user",
       mode: "assistant",
-      status: isHitl ? "hitl_paused" : "succeeded",
-      finishReason: isHitl ? "hitl_paused" : "stop",
-      totalSteps: run.frames.filter((f) => f.includes("event: step_start")).length,
-      toolCallCount: run.frames.filter((f) => f.includes("event: step_end")).length,
-      subagentCount: run.frames.filter((f) => f.includes("event: subagent_step")).length,
-      latencyMs: 120,
+      status,
+      finishReason,
+      totalSteps: stepStarts.length,
+      toolCallCount: stepEndById.size,
+      subagentCount,
+      latencyMs: totalLatency > 0 ? totalLatency : 45,
       ttftMs: 45,
-      promptTokens: 50,
-      completionTokens: 40,
-      totalTokens: 90,
-      cachedTokens: 30,
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens,
+      cachedTokens,
       modelSlot: "chat.main",
       providerId: "mock-provider",
       system1Ready: true,
       guardVerdict: "allow",
-      guardSource: "system1",
+      guardSource: "decision_model",
       guardLatencyMs: 18,
-      compactedLayers: [],
-      trippedScopes: [],
-      telemetry: { scenario: run.scenario },
+      compactedLayers,
+      trippedScopes: breakerScopes,
+      telemetry: { ...telemetry, scenario: run.scenario },
       createdAt: ts,
     });
-    for (const raw of run.frames) {
-      if (!raw.includes("event: step_start")) continue;
-      const line = raw.split("\n").find((l) => l.startsWith("data: "));
-      if (!line) continue;
-      const p = JSON.parse(line.slice(6)) as { stepId?: string; toolName?: string };
+    for (const p of stepStarts) {
+      const stepId = typeof p.stepId === "string" ? p.stepId : "";
+      const endPayload = stepId ? stepEndById.get(stepId) : undefined;
+      const rawStatus = typeof endPayload?.status === "string" ? endPayload.status : "ok";
+      const endStatus: ToolAuditRecord["status"] =
+        rawStatus === "error" || rawStatus === "cached" || rawStatus === "blocked" || rawStatus === "warn"
+          ? rawStatus
+          : "ok";
       toolAudits.unshift({
-        auditUid: `aud_${run.runId}_${p.stepId ?? "s"}`,
+        auditUid: `aud_${run.runId}_${stepId || "s"}`,
         runId: run.runId,
         conversationUid: run.conversationUid,
         userId: "demo_user",
         mode: "assistant",
-        stepId: p.stepId ?? "",
+        stepId,
         phase: "tool",
-        toolName: p.toolName ?? "demo_tool",
+        toolName: typeof p.toolName === "string" ? p.toolName : "demo_tool",
         pack: "core",
         riskLevel: run.scenario === "hitl_approval" ? "write_high" : "read",
-        status: "ok",
-        ok: true,
-        masked: false,
-        retryCount: 0,
-        latencyMs: 42,
+        status: endStatus,
+        ok: endStatus !== "error" && endStatus !== "blocked",
+        masked: Boolean(endPayload?.masked),
+        retryCount: stepId ? retryByStepId.get(stepId) ?? 0 : 0,
+        latencyMs: Number(endPayload?.latencyMs ?? 0),
         argsSummary: {},
         resultSummary: {},
         metadata: {},
@@ -664,10 +830,15 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
               }
             }
           }
+          const willDropHere = shouldSimulateDrop && seqNum >= (run.cutAtFirstConnectSeq ?? 999);
+          if (!willDropHere && seqNum === run.frames.length) {
+            run.active = false;
+            recordRunCompletion(run);
+          }
           controller.enqueue(encoder.encode(rawFrame));
           await new Promise((r) => setTimeout(r, 8));
 
-          if (shouldSimulateDrop && seqNum >= (run.cutAtFirstConnectSeq ?? 999)) {
+          if (willDropHere) {
             log(`模拟断网：在 seq=${seqNum} 主动终止响应流`);
             controller.close();
             return;
@@ -830,9 +1001,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return Response.json({
         modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
         capabilities: [
-          { name: "report", version: "0.4.0" },
-          { name: "excel", version: "0.3.0" },
-          { name: "pdf", version: "0.3.0" },
+          { name: "report", version: "1.0.0b2" },
+          { name: "excel", version: "1.0.0b2" },
+          { name: "pdf", version: "1.0.0b2" },
         ],
         features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
       });

@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import type { ToolAuditRecord, TurnAuditRecord } from "@tidaltolabs/agent-protocol";
+import type { ToolAuditRecord, TransitionRecord, TurnAuditRecord, TurnPhase } from "@tidaltolabs/agent-protocol";
 import { ref } from "vue";
 
 defineProps<{
   turnAudits: TurnAuditRecord[];
   toolAudits: ToolAuditRecord[];
+  currentPhase?: TurnPhase | null;
+  transitions?: TransitionRecord[];
 }>();
 
 defineEmits<{
   refresh: [];
 }>();
 
-const activeTab = ref<"turns" | "tools">("turns");
+const activeTab = ref<"turns" | "tools" | "lt">("turns");
 </script>
 
 <template>
@@ -40,6 +42,15 @@ const activeTab = ref<"turns" | "tools">("turns");
       >
         工具/越权 ({{ toolAudits.length }})
       </button>
+      <button
+        type="button"
+        class="tab-btn"
+        :class="{ active: activeTab === 'lt' }"
+        data-testid="audit-tab-lt"
+        @click="activeTab = 'lt'"
+      >
+        LT 跃迁轨 ({{ transitions?.length ?? 0 }})
+      </button>
     </div>
 
     <div v-if="activeTab === 'turns'" class="audit-list">
@@ -55,7 +66,7 @@ const activeTab = ref<"turns" | "tools">("turns");
       </div>
     </div>
 
-    <div v-else class="audit-list">
+    <div v-else-if="activeTab === 'tools'" class="audit-list">
       <div v-if="toolAudits.length === 0" class="audit-empty">暂无工具调用审计</div>
       <div v-for="item in toolAudits" :key="item.auditUid" class="audit-row">
         <div class="row-top">
@@ -65,6 +76,24 @@ const activeTab = ref<"turns" | "tools">("turns");
         <div class="row-meta">
           risk={{ item.riskLevel }} · {{ item.latencyMs }}ms
           <span v-if="item.rejectReason"> · {{ item.rejectReason }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-else class="audit-list" data-testid="lt-transition-list">
+      <div class="lt-current-phase">
+        当前 12 态阶段：
+        <span class="status-tag lt-phase-pill" data-testid="lt-current-phase">{{ currentPhase ?? "idle" }}</span>
+      </div>
+      <div v-if="!transitions || transitions.length === 0" class="audit-empty">暂无状态机跃迁记录</div>
+      <div v-for="(tr, idx) in transitions" :key="`${idx}-${tr.fromPhase}-${tr.toPhase}`" class="audit-row">
+        <div class="row-top">
+          <span class="mono">{{ tr.fromPhase }} -> {{ tr.toPhase }}</span>
+          <span class="status-tag">step {{ tr.step }}</span>
+        </div>
+        <div class="row-meta">
+          {{ tr.reason || "transition" }}
+          <span v-if="tr.timestampMs !== undefined && tr.timestampMs !== null"> · {{ tr.timestampMs }}ms</span>
         </div>
       </div>
     </div>
@@ -161,5 +190,19 @@ const activeTab = ref<"turns" | "tools">("turns");
 .row-meta {
   color: #64748b;
   font-size: 11px;
+}
+.lt-current-phase {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-weight: 600;
+}
+.lt-phase-pill {
+  background: #2563eb;
+  color: #fff;
 }
 </style>

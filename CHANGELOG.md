@@ -2,6 +2,15 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.2] - 2026-12-13
+
+### Added & Changed
+- 依赖升级对齐 `@tidaltolabs/agent-{protocol,client,state}@^1.0.0-beta.2`（私有参考样板同步升级为 `1.0.0-beta.2`）；
+- `useAgentWorkbench.ts` 切换至官方推荐无头编排范式：单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` 合帧）+ `onReconnect` 透传，移除旧版订阅回调循环伪造 `async_task_updated` 帧的反模式；
+- `AgentWorkbench.vue` 与 `StepTimeline.vue` 接入 `getVisibleSteps()` 自动过滤内部 `hidden`/`isMeta` 元工具，补全 `warn` 状态徽标、`retries` 重试明细、`masked` 已脱敏徽标与 Subagent `toolName`/`latencyMs`/`argsSummary` 渲染；
+- `AuditObserverPanel.vue` 新增第 3 个页签 **LT 跃迁轨**，实时展示当前 12 态 `TurnPhase` 与全链路 `TransitionRecord` 跃迁历史；
+- `mockFetch.ts` 与 `tests/workbench.test.ts` 将非法 `guardSource: "system1"` 修正为 `"decision_model"`，为历史快照及场景补全 `phase_changed` 与 `done.telemetry`，新增 `lt_resilience_synthesis` 全链路韧性场景与集成测试。
+
 ## [0.3.0] - 2026-12-11
 
 ### Added & Changed
