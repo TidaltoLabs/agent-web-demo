@@ -20,6 +20,7 @@ const {
   reconnectEvents,
   turnState,
   visibleSteps,
+  phaseCategory,
   taskBoardState,
   isStreaming,
   turnController,
@@ -45,14 +46,24 @@ async function handleSend(): Promise<void> {
   await sendMessage(text);
 }
 
-async function handleHitlResolve(optionId: string, approved: boolean): Promise<void> {
-  const resolution = turnController.buildHitlResolution(optionId, approved);
+async function handleHitlResolve(
+  optionId: string,
+  approved: boolean,
+  action?: "confirm" | "revise" | "cancel",
+  customInput?: string
+): Promise<void> {
+  const resolution = turnController.buildHitlResolution(optionId, approved, { action, customInput });
   if (!resolution) return;
-  await sendMessage(`审批响应: ${optionId}`, resolution);
+  const suffix = customInput ? ` (${customInput})` : "";
+  await sendMessage(`审批响应: ${optionId}${suffix}`, resolution);
 }
 
-async function handleHitlFormResolve(values: Record<string, unknown>): Promise<void> {
-  await submitHitlForm(values);
+async function handleHitlFormResolve(
+  values: Record<string, unknown>,
+  action: "confirm" | "revise" | "cancel" = "confirm",
+  customInput?: string
+): Promise<void> {
+  await submitHitlForm(values, action, customInput);
 }
 </script>
 
@@ -64,6 +75,7 @@ async function handleHitlFormResolve(values: Record<string, unknown>): Promise<v
         <small>
           Session: {{ conversationUid }} ｜ 状态: {{ turnState.status }}
           ｜ LT 阶段: <strong data-testid="topbar-lt-phase">{{ turnState.phase ?? "idle" }}</strong>
+          (<span data-testid="topbar-lt-category">{{ phaseCategory }}</span>)
           ｜ lastSeq: {{ turnState.lastSeq }}
         </small>
       </div>

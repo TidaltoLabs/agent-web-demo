@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import type { HitlRequestPayload } from "@tidaltolabs/agent-protocol";
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
+
+export type HitlActionKind = "confirm" | "revise" | "cancel";
 
 const props = defineProps<{
   request: HitlRequestPayload;
 }>();
 
 const emit = defineEmits<{
-  resolve: [optionId: string, approved: boolean];
-  resolveForm: [values: Record<string, unknown>];
+  resolve: [optionId: string, approved: boolean, action?: HitlActionKind, customInput?: string];
+  resolveForm: [values: Record<string, unknown>, action?: HitlActionKind, customInput?: string];
 }>();
 
 const KIND_LABELS: Record<HitlRequestPayload["kind"], string> = {
@@ -30,24 +32,46 @@ const isFormMode = computed(
   () => props.request.kind === "form" && Array.isArray(props.request.fields) && props.request.fields.length > 0
 );
 
+// 遵守 C17 防卡死契约：默认开启自定义输入出口，仅当显式传入 false 时隐藏
+const showCustomInput = computed(() => props.request.allowCustomInput !== false);
+// 当 metadata.revisionsExhausted=true 或 options 显式不含 revise 时，隐藏「按意见调整」按钮
+const canRevise = computed(() => {
+  if (!showCustomInput.value) return false;
+  if (props.request.metadata?.revisionsExhausted === true) return false;
+  const opts = props.request.options ?? [];
+  return opts.length === 0 || opts.some((o) => o.id === "revise");
+});
+const customInputLabel = computed(() => props.request.customInputLabel || "其他补充或修改意见");
+const customInputPlaceholder = computed(
+  () => props.request.customInputPlaceholder || "若预设选项不符合需求，请直接输入调整要求"
+);
+
 const formValues = reactive<Record<string, unknown>>({});
+const fieldCustomDraft = reactive<Record<string, string>>({});
+const customInput = ref<string>("");
 
 watch(
   () => props.request,
   (req) => {
+    customInput.value = "";
     for (const key of Object.keys(formValues)) {
       delete formValues[key];
+    }
+    for (const key of Object.keys(fieldCustomDraft)) {
+      delete fieldCustomDraft[key];
     }
     for (const field of req.fields ?? []) {
       const initial = req.initialValues?.[field.name];
       if (initial !== undefined) {
-        formValues[field.name] = initial;
+        formValues[field.name] = Array.isArray(initial) ? [...initial] : initial;
       } else if (field.defaultValue !== undefined) {
-        formValues[field.name] = field.defaultValue;
+        formValues[field.name] = Array.isArray(field.defaultValue) ? [...field.defaultValue] : field.defaultValue;
       } else if (field.fieldType === "boolean") {
         formValues[field.name] = false;
       } else if (field.fieldType === "number") {
         formValues[field.name] = 0;
+      } else if (field.fieldType === "multiselect") {
+        formValues[field.name] = (field.options ?? []).map((o) => o.id);
       } else if (field.fieldType === "select") {
         formValues[field.name] = field.options?.[0]?.id ?? "";
       } else {
@@ -58,8 +82,48 @@ watch(
   { immediate: true }
 );
 
-function submitDynamicForm(): void {
-  emit("resolveForm", { ...formValues });
+function toggleMultiSelectOption(fieldName: string, optionId: string, checked: boolean): void {
+  const cur = Array.isArray(formValues[fieldName]) ? [...(formValues[fieldName] as string[])] : [];
+  if (checked && !cur.includes(optionId)) {
+    cur.push(optionId);
+  } else if (!checked) {
+    const idx = cur.indexOf(optionId);
+    if (idx >= 0) cur.splice(idx, 1);
+  }
+  formValues[fieldName] = cur;
+}
+
+function applyCustomFieldValue(fieldName: string, isMulti: boolean): void {
+  const raw = (fieldCustomDraft[fieldName] ?? "").trim();
+  if (!raw) return;
+  if (isMulti) {
+    toggleMultiSelectOption(fieldName, raw, true);
+  } else {
+    formValues[fieldName] = raw;
+  }
+  fieldCustomDraft[fieldName] = "";
+}
+
+function submitDynamicForm(action: HitlActionKind = "confirm"): void {
+  const trimmed = customInput.value.trim();
+  const effectiveAction: HitlActionKind = action === "confirm" && trimmed ? "revise" : action;
+  emit("resolveForm", { ...formValues }, effectiveAction, trimmed || undefined);
+}
+
+function handleOptionClick(optionId: string): void {
+  const trimmed = customInput.value.trim();
+  if (optionId === "reject" || optionId === "cancel") {
+    emit("resolve", optionId, false, "cancel", trimmed || undefined);
+    return;
+  }
+  const action: HitlActionKind = optionId === "revise" || Boolean(trimmed) ? "revise" : "confirm";
+  emit("resolve", optionId, true, action, trimmed || undefined);
+}
+
+function submitCustomOption(): void {
+  const trimmed = customInput.value.trim();
+  if (!trimmed) return;
+  emit("resolve", "custom", true, "revise", trimmed);
 }
 </script>
 
@@ -68,22 +132,44 @@ function submitDynamicForm(): void {
     <div class="hitl-badge">人机协同确认（{{ badgeText }}）</div>
     <p class="hitl-prompt">{{ request.prompt }}</p>
 
-    <form v-if="isFormMode" class="hitl-form" data-testid="hitl-form" @submit.prevent="submitDynamicForm">
+    <form v-if="isFormMode" class="hitl-form" data-testid="hitl-form" @submit.prevent="submitDynamicForm('confirm')">
       <div v-for="field in request.fields" :key="field.name" class="hitl-field">
         <label class="hitl-field-label">
           {{ field.label }}<span v-if="field.required" class="req-mark">*</span>
         </label>
 
-        <select
-          v-if="field.fieldType === 'select'"
-          v-model="formValues[field.name]"
-          class="hitl-input"
-          :data-field-name="field.name"
-        >
-          <option v-for="opt in field.options ?? []" :key="opt.id" :value="opt.id">
-            {{ opt.label }}
-          </option>
-        </select>
+        <div v-if="field.fieldType === 'select'" class="hitl-select-wrap">
+          <select
+            v-model="formValues[field.name]"
+            class="hitl-input"
+            :data-field-name="field.name"
+          >
+            <option v-for="opt in field.options ?? []" :key="opt.id" :value="opt.id">
+              {{ opt.label }}
+            </option>
+            <option
+              v-if="
+                field.allowCustom &&
+                typeof formValues[field.name] === 'string' &&
+                formValues[field.name] &&
+                !(field.options ?? []).some((o) => o.id === formValues[field.name])
+              "
+              :value="formValues[field.name]"
+            >
+              {{ formValues[field.name] }}（自定义）
+            </option>
+          </select>
+          <div v-if="field.allowCustom" class="hitl-custom-row">
+            <input
+              v-model="fieldCustomDraft[field.name]"
+              type="text"
+              class="hitl-input hitl-custom-inline"
+              :data-field-custom="field.name"
+              placeholder="或输入自定义选项值"
+            />
+            <button type="button" class="hitl-btn" @click="applyCustomFieldValue(field.name, false)">使用</button>
+          </div>
+        </div>
 
         <input
           v-else-if="field.fieldType === 'number'"
@@ -91,6 +177,14 @@ function submitDynamicForm(): void {
           type="number"
           class="hitl-input"
           :placeholder="field.placeholder ?? undefined"
+          :data-field-name="field.name"
+        />
+
+        <input
+          v-else-if="field.fieldType === 'date'"
+          v-model="formValues[field.name]"
+          type="date"
+          class="hitl-input"
           :data-field-name="field.name"
         />
 
@@ -112,6 +206,51 @@ function submitDynamicForm(): void {
           :data-field-name="field.name"
         />
 
+        <div
+          v-else-if="field.fieldType === 'multiselect'"
+          class="hitl-multiselect-wrap"
+          :data-field-name="field.name"
+        >
+          <div class="hitl-multiselect">
+            <label v-for="opt in field.options ?? []" :key="opt.id" class="hitl-checkbox">
+              <input
+                type="checkbox"
+                :value="opt.id"
+                :checked="Array.isArray(formValues[field.name]) && (formValues[field.name] as string[]).includes(opt.id)"
+                :data-multi-option="opt.id"
+                @change="toggleMultiSelectOption(field.name, opt.id, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ opt.label }}</span>
+            </label>
+            <label
+              v-for="customVal in (Array.isArray(formValues[field.name])
+                ? (formValues[field.name] as string[]).filter((v) => !(field.options ?? []).some((o) => o.id === v))
+                : [])"
+              :key="`custom_${customVal}`"
+              class="hitl-checkbox"
+            >
+              <input
+                type="checkbox"
+                :value="customVal"
+                checked
+                :data-multi-option="customVal"
+                @change="toggleMultiSelectOption(field.name, customVal, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ customVal }}（自定义）</span>
+            </label>
+          </div>
+          <div v-if="field.allowCustom" class="hitl-custom-row">
+            <input
+              v-model="fieldCustomDraft[field.name]"
+              type="text"
+              class="hitl-input hitl-custom-inline"
+              :data-field-custom="field.name"
+              placeholder="追加自定义项"
+            />
+            <button type="button" class="hitl-btn" @click="applyCustomFieldValue(field.name, true)">追加</button>
+          </div>
+        </div>
+
         <input
           v-else
           v-model="formValues[field.name]"
@@ -122,24 +261,75 @@ function submitDynamicForm(): void {
         />
       </div>
 
+      <div v-if="showCustomInput" class="hitl-field hitl-custom-box">
+        <label class="hitl-field-label">{{ customInputLabel }}</label>
+        <input
+          v-model="customInput"
+          type="text"
+          class="hitl-input"
+          data-testid="hitl-custom-input"
+          :placeholder="customInputPlaceholder"
+        />
+      </div>
+
       <div class="hitl-options">
         <button type="submit" class="hitl-btn" data-testid="hitl-form-submit" data-option-id="approve">
           {{ request.submitLabel || request.options[0]?.label || "提交表单" }}
         </button>
+        <button
+          v-if="canRevise"
+          type="button"
+          class="hitl-btn"
+          data-testid="hitl-form-revise"
+          data-option-id="revise"
+          @click="submitDynamicForm('revise')"
+        >
+          按意见调整
+        </button>
+        <button
+          type="button"
+          class="hitl-btn hitl-btn-cancel"
+          data-testid="hitl-form-cancel"
+          data-option-id="cancel"
+          @click="submitDynamicForm('cancel')"
+        >
+          取消
+        </button>
       </div>
     </form>
 
-    <div v-else class="hitl-options">
-      <button
-        v-for="opt in request.options"
-        :key="opt.id"
-        type="button"
-        class="hitl-btn"
-        :data-option-id="opt.id"
-        @click="$emit('resolve', opt.id, opt.id !== 'reject')"
-      >
-        {{ opt.label }}
-      </button>
+    <div v-else class="hitl-option-panel">
+      <div class="hitl-options">
+        <button
+          v-for="opt in request.options"
+          :key="opt.id"
+          type="button"
+          class="hitl-btn"
+          :data-option-id="opt.id"
+          @click="handleOptionClick(opt.id)"
+        >
+          {{ opt.label }}
+        </button>
+      </div>
+
+      <div v-if="showCustomInput" class="hitl-custom-row">
+        <input
+          v-model="customInput"
+          type="text"
+          class="hitl-input hitl-custom-inline"
+          data-testid="hitl-custom-input"
+          :placeholder="customInputPlaceholder"
+        />
+        <button
+          type="button"
+          class="hitl-btn"
+          data-testid="hitl-custom-submit"
+          :disabled="!customInput.trim()"
+          @click="submitCustomOption"
+        >
+          提交自定义意见
+        </button>
+      </div>
     </div>
   </section>
 </template>
@@ -198,7 +388,30 @@ function submitDynamicForm(): void {
 }
 .hitl-options {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.hitl-multiselect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.hitl-option-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hitl-custom-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.hitl-custom-inline {
+  flex: 1;
+}
+.hitl-btn-cancel {
+  border-color: #94a3b8;
+  color: #475569;
 }
 .hitl-btn {
   padding: 6px 14px;

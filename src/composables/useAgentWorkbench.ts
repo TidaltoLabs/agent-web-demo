@@ -14,6 +14,8 @@ import {
   ConversationSessionController,
   TaskBoardController,
   TurnController,
+  dehydrateTurnState,
+  getTurnPhaseCategory,
   getVisibleSteps,
   type SessionTurnItem,
   type TaskBoardState,
@@ -23,9 +25,9 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
 
 /**
- * Vue 3 组合式工作台适配器（接入 v1.0.0-beta.2 官方无头编排范式）：
- * 复用单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` RAF 合帧）
- * 与 `getVisibleSteps()` 过滤，零伪造帧同步侧边任务看板与 12 态 LT 状态机遥测。
+ * Vue 3 组合式工作台适配器（接入 v1.0.0-beta.4 官方无头编排范式）：
+ * 复用单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` RAF 合帧）、
+ * `dehydrateTurnState()`、`getTurnPhaseCategory()` 与 `getVisibleSteps()` 过滤，同步侧边任务看板与 12 态 LT 状态机遥测。
  */
 export function useAgentWorkbench() {
   const backendMode = ref<"mock" | "remote">("mock");
@@ -53,41 +55,6 @@ export function useAgentWorkbench() {
   let unsubSession: (() => void) | null = null;
   let runtimeEpoch = 0;
   let resumeAbortController: AbortController | null = null;
-
-  /**
-   * 将 `TurnViewState` 还原为 `TurnSnapshot`，供 `TurnController.hydrate()` 复用已加载轮次而无需重复请求服务端。
-   */
-  function viewStateToTurnSnapshot(view: TurnViewState, fallbackCid: string): TurnSnapshot {
-    return {
-      runId: view.runId ?? "",
-      conversationUid: view.conversationUid ?? fallbackCid,
-      mode: view.mode ?? "assistant",
-      status: view.status,
-      finishReason: view.finishReason ?? null,
-      reasonDetail: view.finishReasonDetail ?? null,
-      thinkingText: view.thinking.text,
-      thinkingElapsedMs: view.thinking.elapsedMs ?? 0,
-      content: view.content,
-      cleanContent: view.cleanContent,
-      steps: view.steps.map(({ expanded: _expanded, ...rest }) => rest),
-      charts: Object.values(view.chartsById).map((ch) => ({ ...ch })),
-      customArtifacts: view.customArtifacts.map((art) => ({ ...art })),
-      evidenceTables: view.evidenceTables.map((tbl) => ({ ...tbl })),
-      citations: [...view.citations],
-      sqlTrace: view.sqlTrace ?? null,
-      evidenceMeta: { ...view.evidenceMeta },
-      contextCompacted: view.contextCompacted ? { ...view.contextCompacted } : null,
-      pendingHitl: view.pendingHitl ?? null,
-      tasks: Object.values(view.tasks),
-      usage: { ...view.usage },
-      telemetry: view.telemetry ? { ...view.telemetry } : null,
-      totalMs: view.totalMs ?? null,
-      totalSteps: view.totalSteps ?? null,
-      error: view.error ? { ...view.error } : null,
-      phase: view.phase ?? null,
-      transitions: view.transitions.map((tr) => ({ ...tr })),
-    };
-  }
 
   const turnState = shallowRef<TurnViewState>(new TurnController().getState());
   const taskBoardState = shallowRef<TaskBoardState>(taskBoardController.getState());
@@ -172,10 +139,17 @@ export function useAgentWorkbench() {
     toggleThinking: (collapsed?: boolean) => getSession().turnController.toggleThinking(collapsed),
     toggleStep: (stepId: string, expanded?: boolean) => getSession().turnController.toggleStep(stepId, expanded),
     setAllStepsExpanded: (expanded: boolean) => getSession().turnController.setAllStepsExpanded(expanded),
-    buildHitlResolution: (optionId: string, approved = true) =>
-      getSession().turnController.buildHitlResolution(optionId, approved),
-    buildFormHitlResolution: (values: Record<string, unknown>, selectedOptionIds?: string[], approved?: boolean) =>
-      getSession().turnController.buildFormHitlResolution(values, selectedOptionIds, approved),
+    buildHitlResolution: (
+      optionId: string,
+      approved = true,
+      extra?: { action?: "confirm" | "revise" | "cancel"; customInput?: string }
+    ) => getSession().turnController.buildHitlResolution(optionId, approved, undefined, extra),
+    buildFormHitlResolution: (
+      values: Record<string, unknown>,
+      selectedOptionIds?: string[],
+      approved?: boolean,
+      extra?: { action?: "confirm" | "revise" | "cancel"; customInput?: string }
+    ) => getSession().turnController.buildFormHitlResolution(values, selectedOptionIds, approved, extra),
   };
 
   async function loadConversations(): Promise<void> {
@@ -212,6 +186,7 @@ export function useAgentWorkbench() {
 
   const isStreaming = computed(() => turnState.value.status === "streaming");
   const visibleSteps = computed(() => getVisibleSteps(turnState.value));
+  const phaseCategory = computed(() => getTurnPhaseCategory(turnState.value.phase));
 
   async function selectConversation(targetCid: string): Promise<void> {
     const epoch = runtimeEpoch;
@@ -226,7 +201,11 @@ export function useAgentWorkbench() {
       .reverse()
       .find((t) => t.role === "assistant" && t.view.status !== "idle");
     if (latestAssistantTurn && !snap.activeRunId) {
-      session.turnController.hydrate(viewStateToTurnSnapshot(latestAssistantTurn.view, targetCid));
+      const dehydrated = dehydrateTurnState(latestAssistantTurn.view);
+      session.turnController.hydrate({
+        ...dehydrated,
+        conversationUid: dehydrated.conversationUid || targetCid,
+      });
     }
     appendLog(`切换会话 ${targetCid} -> 水合 ${historyTurns.value.length} 条历史消息`);
   }
@@ -256,10 +235,21 @@ export function useAgentWorkbench() {
     ]);
   }
 
-  async function submitHitlForm(values: Record<string, unknown>): Promise<void> {
-    const resolution = turnController.buildFormHitlResolution(values);
+  async function submitHitlForm(
+    values: Record<string, unknown>,
+    action: "confirm" | "revise" | "cancel" = "confirm",
+    customInput?: string
+  ): Promise<void> {
+    const resolution = turnController.buildFormHitlResolution(
+      values,
+      [action],
+      action !== "cancel",
+      { action, customInput }
+    );
     if (!resolution) return;
-    await sendMessage("提交结构化表单配置", resolution);
+    const label =
+      action === "cancel" ? "取消表单操作" : action === "revise" ? `调整方案: ${customInput || "表单修订"}` : "提交结构化表单配置";
+    await sendMessage(label, resolution);
   }
 
   async function resumeIfActive(): Promise<string | null> {
@@ -312,6 +302,7 @@ export function useAgentWorkbench() {
     reconnectEvents,
     turnState,
     visibleSteps,
+    phaseCategory,
     taskBoardState,
     isStreaming,
     turnController,

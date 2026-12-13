@@ -291,7 +291,12 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
 
   function detectScenario(
     message: string,
-    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown> }
+    hitlResolution?: {
+      approved?: boolean;
+      action?: "confirm" | "revise" | "cancel";
+      customInput?: string;
+      payload?: Record<string, unknown>;
+    }
   ): DemoScenarioId {
     if (hitlResolution?.payload && typeof hitlResolution.payload.values === "object") {
       return "hitl_form";
@@ -313,22 +318,35 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     scenario: DemoScenarioId,
     runId: string,
     conversationUid: string,
-    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown> }
+    hitlResolution?: {
+      approved?: boolean;
+      action?: "confirm" | "revise" | "cancel";
+      customInput?: string;
+      payload?: Record<string, unknown>;
+    }
   ): string[] {
     if (scenario === "hitl_form" && !hitlResolution) {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("thinking_delta", { seq: 2, delta: "需要操作员填写阈值、采样周期与告警通道参数。" }),
+        formatSseFrame("thinking_delta", { seq: 2, delta: "需要操作员填写阈值、采样周期、导出列与告警通道参数。" }),
         formatSseFrame("hitl_request", {
           seq: 3,
           requestId: `hitl_form_${runId}`,
           kind: "form",
-          prompt: "请配置自动化健康告警策略参数：",
-          options: [{ id: "submit", label: "确认提交配置" }],
+          prompt: "请配置自动化健康告警策略参数（支持多轮修订与自定义意见）：",
+          options: [
+            { id: "confirm", label: "确认提交配置" },
+            { id: "revise", label: "按意见调整" },
+            { id: "cancel", label: "取消" },
+          ],
           submitLabel: "确认提交配置",
+          allowCustomInput: true,
+          customInputLabel: "其他策略调整意见",
+          customInputPlaceholder: "如：仅在工作时间触发、增加延迟 P99 指标",
           initialValues: {
             channel: "slack",
             threshold: 85,
+            metrics: ["p95", "error_rate"],
             notifyOnWarn: true,
             remark: "黄金核心链路优先",
           },
@@ -350,6 +368,16 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
               required: true,
             },
             {
+              name: "metrics",
+              label: "监控指标（多选）",
+              fieldType: "multiselect",
+              options: [
+                { id: "p95", label: "P95 延迟" },
+                { id: "error_rate", label: "错误率" },
+                { id: "qps", label: "吞吐 QPS" },
+              ],
+            },
+            {
               name: "notifyOnWarn",
               label: "Warning 级别同步触发通知",
               fieldType: "boolean",
@@ -368,6 +396,85 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
 
     if (scenario === "hitl_form" && hitlResolution) {
       const vals = (hitlResolution.payload?.values as Record<string, unknown> | undefined) ?? {};
+      const action = hitlResolution.action ?? (hitlResolution.approved === false ? "cancel" : "confirm");
+      const customNote = (hitlResolution.customInput ?? "").trim();
+      if (action === "cancel") {
+        return [
+          formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("content_delta", {
+            seq: 2,
+            delta: "已取消本次告警策略配置，未保存任何变更。",
+          }),
+          formatSseFrame("done", { seq: 3, finishReason: "stop", usage: { promptTokens: 24, completionTokens: 16 } }),
+        ];
+      }
+      if (action === "revise" || customNote) {
+        return [
+          formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("thinking_delta", {
+            seq: 2,
+            delta: `收到第 1 轮自定义修订意见（${customNote || "表单调整"}），正在产出第 2 轮确认方案。`,
+          }),
+          formatSseFrame("hitl_request", {
+            seq: 3,
+            requestId: `hitl_form_r2_${runId}`,
+            kind: "form",
+            prompt: `已按您的意见「${customNote || "表单修改"}」更新第 2 轮方案，请最终确认：`,
+            options: [
+              { id: "confirm", label: "确认提交配置" },
+              { id: "cancel", label: "取消" },
+            ],
+            submitLabel: "确认提交配置",
+            allowCustomInput: true,
+            customInputLabel: "其他策略调整意见",
+            customInputPlaceholder: "如仍需微调请输入",
+            initialValues: {
+              ...vals,
+              remark: customNote ? `${String(vals.remark ?? "")} | ${customNote}` : vals.remark,
+            },
+            fields: [
+              {
+                name: "channel",
+                label: "通知通道",
+                fieldType: "select",
+                required: true,
+                options: [
+                  { id: "slack", label: "Slack 运维群" },
+                  { id: "email", label: "值班邮件组" },
+                ],
+              },
+              {
+                name: "threshold",
+                label: "延迟告警阈值（ms）",
+                fieldType: "number",
+                required: true,
+              },
+              {
+                name: "metrics",
+                label: "监控指标（多选）",
+                fieldType: "multiselect",
+                options: [
+                  { id: "p95", label: "P95 延迟" },
+                  { id: "error_rate", label: "错误率" },
+                  { id: "qps", label: "吞吐 QPS" },
+                ],
+              },
+              {
+                name: "notifyOnWarn",
+                label: "Warning 级别同步触发通知",
+                fieldType: "boolean",
+              },
+              {
+                name: "remark",
+                label: "策略说明",
+                fieldType: "text",
+              },
+            ],
+            metadata: { round: 2, maxRevisions: 2, revisionsExhausted: true },
+          }),
+          formatSseFrame("done", { seq: 4, finishReason: "hitl_paused", usage: { promptTokens: 52, completionTokens: 22 } }),
+        ];
+      }
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
         formatSseFrame("step_start", { seq: 2, stepId: "st_save_cfg", toolName: "save_alert_policy", title: "保存告警策略" }),
@@ -448,6 +555,35 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     }
 
     if (scenario === "hitl_approval" && hitlResolution) {
+      const action = hitlResolution.action ?? (hitlResolution.approved === false ? "cancel" : "confirm");
+      const customNote = (hitlResolution.customInput ?? "").trim();
+      if (action === "cancel" || hitlResolution.approved === false) {
+        return [
+          formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("content_delta", {
+            seq: 2,
+            delta: `已拒绝并取消创建定时任务${customNote ? `（原因：${customNote}）` : ""}，未写入调度器。`,
+          }),
+          formatSseFrame("done", { seq: 3, finishReason: "stop", usage: { promptTokens: 28, completionTokens: 18 } }),
+        ];
+      }
+      if (action === "revise" || customNote) {
+        return [
+          formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("hitl_request", {
+            seq: 2,
+            requestId: `hitl_r2_${runId}`,
+            kind: "approval",
+            prompt: `已根据自定义意见「${customNote || "调整周期"}」修订定时任务方案，确认批准执行吗？`,
+            allowCustomInput: true,
+            options: [
+              { id: "approve", label: "批准执行", description: "按修订后方案写入定时任务表" },
+              { id: "reject", label: "拒绝取消", description: "中止本次创建请求" },
+            ],
+          }),
+          formatSseFrame("done", { seq: 3, finishReason: "hitl_paused", usage: { promptTokens: 46, completionTokens: 20 } }),
+        ];
+      }
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
         formatSseFrame("step_start", { seq: 2, stepId: "st_sched", toolName: "schedule_create_job", title: "写入定时调度器" }),
@@ -859,7 +995,13 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
   function startRunRecord(body: {
     message?: string;
     conversationUid?: string;
-    hitlResolution?: { approved?: boolean; payload?: Record<string, unknown>; requestId?: string };
+    hitlResolution?: {
+      approved?: boolean;
+      action?: "confirm" | "revise" | "cancel";
+      customInput?: string;
+      payload?: Record<string, unknown>;
+      requestId?: string;
+    };
   }): StoredMockRun {
     seqRunCounter += 1;
     const runId = `run_demo_${seqRunCounter}`;
@@ -1001,9 +1143,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return Response.json({
         modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
         capabilities: [
-          { name: "report", version: "1.0.0b3" },
-          { name: "excel", version: "1.0.0b3" },
-          { name: "pdf", version: "1.0.0b3" },
+          { name: "report", version: "1.0.0b4" },
+          { name: "excel", version: "1.0.0b4" },
+          { name: "pdf", version: "1.0.0b4" },
         ],
         features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
       });

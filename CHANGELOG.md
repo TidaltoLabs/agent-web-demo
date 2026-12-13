@@ -2,6 +2,12 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.4] - 2026-12-13
+
+### Added & Changed
+- **多轮 HITL 与自定义输入出口样板**：升级 `HitlPromptCard.vue` 支持 `multiselect`、`date`、`allowCustom`、强制自定义自由文本输入出口（C17）与 `confirm`/`revise`/`cancel` 三态动作，并按 `metadata.revisionsExhausted` 动态控制修订按钮；
+- **无头状态机接入升级**：`useAgentWorkbench.ts` 切换至 `@tidaltolabs/agent-state@1.0.0-beta.4` 导出的 `dehydrateTurnState()` 与 `getTurnPhaseCategory()`，新增多轮修订、自定义输入与取消演示剧本与集成测试。
+
 ## [1.0.0-beta.3] - 2026-12-13
 
 ### Added & Changed

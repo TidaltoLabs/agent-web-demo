@@ -47,7 +47,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(wrapper.text()).toContain("这里是重连后无缝接续的后半段分析正文，无任何字句丢失或重复");
   });
 
-  it("支持 HITL 高风险审批暂停与点击批准继续完成回合", async () => {
+  it("支持 HITL 高风险审批暂停、自定义意见修订、批准与拒绝取消", async () => {
     const wrapper = mount(AgentWorkbench);
 
     await wrapper.get('[data-scenario-id="hitl_approval"]').trigger("click");
@@ -56,10 +56,23 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     const hitlCard = wrapper.get('[data-testid="hitl-card"]');
     expect(hitlCard.text()).toContain("每小时数据健康检查");
 
-    await hitlCard.get('[data-option-id="approve"]').trigger("click");
+    // 输入自定义意见并提交（验证顶层 action="revise" 与 customInput 准确送达，无参数错位）
+    await hitlCard.get('[data-testid="hitl-custom-input"]').setValue("改为每 2 小时执行");
+    await hitlCard.get('[data-testid="hitl-custom-submit"]').trigger("click");
     await waitForSettled();
+    expect(wrapper.get('[data-testid="hitl-card"]').text()).toContain("改为每 2 小时执行");
 
+    // 批准执行
+    await wrapper.get('[data-testid="hitl-card"] [data-option-id="approve"]').trigger("click");
+    await waitForSettled();
     expect(wrapper.text()).toContain("已获审批，成功创建定时任务");
+
+    // 再次发起并点击「拒绝取消」验证不会误创建任务
+    await wrapper.get('[data-scenario-id="hitl_approval"]').trigger("click");
+    await waitForSettled();
+    await wrapper.get('[data-testid="hitl-card"] [data-option-id="reject"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.text()).toContain("已拒绝并取消创建定时任务");
   });
 
   it("支持异步专项报告任务进度追踪与产物卡片显示", async () => {
@@ -136,21 +149,44 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(card.text()).toContain("网关可用率");
   });
 
-  it("支持 HitlRequestPayload(kind=form) 动态表单填写与提交回执", async () => {
+  it("支持 HitlRequestPayload(kind=form) 动态表单 multiselect、自定义意见多轮修订与最终提交/取消", async () => {
     const wrapper = mount(AgentWorkbench);
 
     await wrapper.get('[data-scenario-id="hitl_form"]').trigger("click");
     await waitForSettled();
 
     const form = wrapper.get('[data-testid="hitl-form"]');
+    // 验证 multiselect 与强制自定义输入出口存在
+    expect(form.find('[data-field-name="metrics"]').exists()).toBe(true);
+    expect(form.find('[data-testid="hitl-custom-input"]').exists()).toBe(true);
+
+    // 第 1 轮填写自定义修改意见并点击「按意见调整」进入第 2 轮确认
     await form.get('[data-field-name="channel"]').setValue("email");
     await form.get('[data-field-name="threshold"]').setValue("120");
-    await form.trigger("submit.prevent");
+    await form.get('[data-testid="hitl-custom-input"]').setValue("仅工作时间告警");
+    await form.get('[data-testid="hitl-form-revise"]').trigger("click");
+    await waitForSettled();
+
+    expect(wrapper.get('[data-testid="hitl-card"]').text()).toContain("仅工作时间告警");
+    // 第 2 轮已达修订上限（revisionsExhausted=true），隐藏「按意见调整」按钮
+    expect(wrapper.find('[data-testid="hitl-form-revise"]').exists()).toBe(false);
+
+    // 第 2 轮直接确认提交，执行策略保存且保留第 1 轮 notifyOnWarn=true 状态
+    const form2 = wrapper.get('[data-testid="hitl-form"]');
+    await form2.trigger("submit.prevent");
     await waitForSettled();
 
     expect(wrapper.text()).toContain("已完成告警策略保存");
     expect(wrapper.text()).toContain("email");
     expect(wrapper.text()).toContain("120");
+    expect(wrapper.text()).toContain("Warning 通知：**开启**");
+
+    // 再次打开表单并点击「取消」，验证安全中止
+    await wrapper.get('[data-scenario-id="hitl_form"]').trigger("click");
+    await waitForSettled();
+    await wrapper.get('[data-testid="hitl-form-cancel"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.text()).toContain("已取消本次告警策略配置");
   });
 
   it("支持切换历史会话并无损水合 TurnSnapshot 与查看双审计台账", async () => {
