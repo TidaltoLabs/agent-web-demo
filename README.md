@@ -1,12 +1,12 @@
 # TidaltoLabs Agent Web Demo (`agent-web-demo`)
 
-> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用少量框架适配代码接通 `@tidaltolabs/agent-client@^1.0.0-beta.3`、`@tidaltolabs/agent-state@^1.0.0-beta.3`、`@tidaltolabs/agent-protocol@^1.0.0-beta.3` 与 `@tidaltolabs/markdown-stream@^0.2.0` 等积木包。React / Svelte / Solid 项目可直接照此模式封装 Hooks/Stores。
+> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用少量框架适配代码接通 `@tidaltolabs/agent-client@^1.0.0-beta.6`、`@tidaltolabs/agent-state@^1.0.0-beta.6`、`@tidaltolabs/agent-protocol@^1.0.0-beta.6` 与 `@tidaltolabs/markdown-stream@^0.2.0` 等积木包。React / Svelte / Solid 项目可直接照此模式封装 Hooks/Stores。
 
 ---
 
-## 版本基线与 `v1.0.0-beta.3` 演进关系
+## 版本基线与 `v1.0.0-beta.6` 演进关系
 
-- **当前依赖锁定**：本仓库 `package.json` 面向 `@tidaltolabs/agent-{protocol,client,state}@^1.0.0-beta.3` 预发布线，与 Python 侧 `tidaltolabs-agent-runtime==1.0.0b3`（SSE v1 19 类事件 + 12 态 `TurnPhase`）同源对齐。
+- **当前依赖基线**：本仓库面向 `@tidaltolabs/agent-{protocol,client,state}@1.0.0-beta.6` 预发布线，与 Python 侧 `tidaltolabs-agent-runtime==1.0.0b6`（SSE v1 19 类事件 + 12 态 `TurnPhase`）同源对齐。
 - **核心能力增量**：全面接入第 19 类实时 `phase_changed` 状态跃迁流、`TurnPhase` 12 态与 `ALLOWED_TRANSITIONS` 合法性约束、`getVisibleSteps()` 内部元步骤过滤视图及 `ConversationSessionController` 会话级断点续流与状态水合。
 
 ---
@@ -25,7 +25,7 @@
 
 ## React 18/19 无头状态接入示例（`useSyncExternalStore`）
 
-`@tidaltolabs/agent-state` 的 `TurnController`、`TaskBoardController` 与 `ConversationSessionController`（`0.4.0` 至 `1.0.0-beta.3` 签名兼容）均内置不可变引用缓存、箭头函数绑定的 `getState` / `subscribe` 以及默认 `immediate: false` 订阅语义，React 工程无需任何第三方状态库即可 15 行直接接入：
+`@tidaltolabs/agent-state` 的 `TurnController`、`TaskBoardController` 与 `ConversationSessionController`（全面对齐 `1.0.0-beta.6` 签名契约）均内置不可变引用缓存、箭头函数绑定的 `getState` / `subscribe` 以及默认 `immediate: false` 订阅语义，React 工程无需任何第三方状态库即可 15 行直接接入：
 
 ```tsx
 import { useMemo, useSyncExternalStore } from "react";

@@ -2,6 +2,14 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.6] - Unreleased
+
+### Changed
+- **契约与状态机收口对齐（`v1.0.0-beta.6`）**：
+  - `mockFetch.ts` 为 `hitl_form`、`custom_artifact_card`、`hitl_approval`、`async_report` 4 个演示剧本补全标准 12 态 `phase_changed` 跃迁序列与 `allowCustomInput: true`，并将 `/capabilities` 版本更新为 `1.0.0b6`；
+  - `HitlPromptCard.vue` 移除 `.hitl-btn[data-option-id="approve"]` 样式与旧选项硬编码，改用语义样式类 `.hitl-btn-primary` / `.hitl-btn-cancel` 并显式透传 `HitlAction`；
+  - `useAgentWorkbench.ts` 改用 `createInitialTurnState()` 与强类型 `HitlAction`，补齐 `buildHitlResolution` 的 `payload` 参数透传并修复 `AgentWorkbench.vue` 参数错位调用。
+
 ## [1.0.0-beta.4] - 2026-12-13
 
 ### Added & Changed

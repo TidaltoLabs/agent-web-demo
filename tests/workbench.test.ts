@@ -281,6 +281,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       const { runId } = (await postRes.json()) as { runId: string };
       let afterSeq = 0;
       let sawDone = false;
+      let phaseChangedCount = 0;
       const seenSeqs: number[] = [];
 
       while (!sawDone) {
@@ -304,6 +305,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
           afterSeq = seq;
 
           if (eventName === "phase_changed") {
+            phaseChangedCount += 1;
             const fromPhase = String(payload.fromPhase);
             const toPhase = String(payload.toPhase);
             expect(isAllowedTransition(fromPhase, toPhase)).toBe(true);
@@ -314,6 +316,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
         }
       }
       expect(sawDone).toBe(true);
+      expect(phaseChangedCount).toBeGreaterThan(0);
       expect(seenSeqs.length).toBeGreaterThan(0);
 
       if (sc.id === "lt_resilience_synthesis") {

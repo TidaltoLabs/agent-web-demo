@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { HitlRequestPayload } from "@tidaltolabs/agent-protocol";
+import type { HitlAction, HitlRequestPayload } from "@tidaltolabs/agent-protocol";
 import { computed, reactive, ref, watch } from "vue";
 
-export type HitlActionKind = "confirm" | "revise" | "cancel";
+export type HitlActionKind = HitlAction;
 
 const props = defineProps<{
   request: HitlRequestPayload;
@@ -112,12 +112,16 @@ function submitDynamicForm(action: HitlActionKind = "confirm"): void {
 
 function handleOptionClick(optionId: string): void {
   const trimmed = customInput.value.trim();
-  if (optionId === "reject" || optionId === "cancel") {
+  const targetOption = (props.request.options ?? []).find((o) => o.id === optionId);
+  const metaAction = targetOption?.metadata?.action as HitlAction | undefined;
+  const isCancelOption = metaAction === "cancel" || optionId === "reject" || optionId === "cancel";
+  if (isCancelOption) {
     emit("resolve", optionId, false, "cancel", trimmed || undefined);
     return;
   }
-  const action: HitlActionKind = optionId === "revise" || Boolean(trimmed) ? "revise" : "confirm";
-  emit("resolve", optionId, true, action, trimmed || undefined);
+  const resolvedAction: HitlAction =
+    metaAction ?? (optionId === "revise" || Boolean(trimmed) ? "revise" : "confirm");
+  emit("resolve", optionId, true, resolvedAction, trimmed || undefined);
 }
 
 function submitCustomOption(): void {
@@ -273,7 +277,7 @@ function submitCustomOption(): void {
       </div>
 
       <div class="hitl-options">
-        <button type="submit" class="hitl-btn" data-testid="hitl-form-submit" data-option-id="approve">
+        <button type="submit" class="hitl-btn hitl-btn-primary" data-testid="hitl-form-submit">
           {{ request.submitLabel || request.options[0]?.label || "提交表单" }}
         </button>
         <button
@@ -301,10 +305,15 @@ function submitCustomOption(): void {
     <div v-else class="hitl-option-panel">
       <div class="hitl-options">
         <button
-          v-for="opt in request.options"
+          v-for="(opt, idx) in request.options"
           :key="opt.id"
           type="button"
           class="hitl-btn"
+          :class="{
+            'hitl-btn-primary':
+              opt.id === 'approve' || opt.id === 'confirm' || (idx === 0 && opt.id !== 'reject' && opt.id !== 'cancel'),
+            'hitl-btn-cancel': opt.id === 'reject' || opt.id === 'cancel',
+          }"
           :data-option-id="opt.id"
           @click="handleOptionClick(opt.id)"
         >
@@ -422,7 +431,7 @@ function submitCustomOption(): void {
   cursor: pointer;
   font-weight: 600;
 }
-.hitl-btn[data-option-id="approve"] {
+.hitl-btn-primary {
   background: #d97706;
   color: #fff;
 }

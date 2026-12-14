@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import type { HitlAction } from "@tidaltolabs/agent-protocol";
 import { useAgentWorkbench } from "../composables/useAgentWorkbench.js";
 import { DEMO_SCENARIOS, type DemoScenarioMeta } from "../mock/mockFetch.js";
 import AsyncTaskPanel from "./AsyncTaskPanel.vue";
@@ -49,10 +50,15 @@ async function handleSend(): Promise<void> {
 async function handleHitlResolve(
   optionId: string,
   approved: boolean,
-  action?: "confirm" | "revise" | "cancel",
+  action?: HitlAction,
   customInput?: string
 ): Promise<void> {
-  const resolution = turnController.buildHitlResolution(optionId, approved, { action, customInput });
+  const resolution = turnController.buildHitlResolution(
+    optionId,
+    approved,
+    undefined,
+    { action, customInput }
+  );
   if (!resolution) return;
   const suffix = customInput ? ` (${customInput})` : "";
   await sendMessage(`审批响应: ${optionId}${suffix}`, resolution);
@@ -60,7 +66,7 @@ async function handleHitlResolve(
 
 async function handleHitlFormResolve(
   values: Record<string, unknown>,
-  action: "confirm" | "revise" | "cancel" = "confirm",
+  action: HitlAction = "confirm",
   customInput?: string
 ): Promise<void> {
   await submitHitlForm(values, action, customInput);

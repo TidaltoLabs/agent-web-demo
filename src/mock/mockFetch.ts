@@ -328,9 +328,13 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     if (scenario === "hitl_form" && !hitlResolution) {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("thinking_delta", { seq: 2, delta: "需要操作员填写阈值、采样周期、导出列与告警通道参数。" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("thinking_delta", { seq: 5, delta: "需要操作员填写阈值、采样周期、导出列与告警通道参数。" }),
+        formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
         formatSseFrame("hitl_request", {
-          seq: 3,
+          seq: 7,
           requestId: `hitl_form_${runId}`,
           kind: "form",
           prompt: "请配置自动化健康告警策略参数（支持多轮修订与自定义意见）：",
@@ -390,7 +394,8 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
             },
           ],
         }),
-        formatSseFrame("done", { seq: 4, finishReason: "hitl_paused", usage: { promptTokens: 48, completionTokens: 20 } }),
+        formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "parked_hitl", step: 1, reason: "hitl_paused" }),
+        formatSseFrame("done", { seq: 9, finishReason: "hitl_paused", usage: { promptTokens: 48, completionTokens: 20 } }),
       ];
     }
 
@@ -401,22 +406,32 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       if (action === "cancel") {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_cancel" }),
+          formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+          formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
           formatSseFrame("content_delta", {
-            seq: 2,
+            seq: 5,
             delta: "已取消本次告警策略配置，未保存任何变更。",
           }),
-          formatSseFrame("done", { seq: 3, finishReason: "stop", usage: { promptTokens: 24, completionTokens: 16 } }),
+          formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "exit_gate", step: 1, reason: "exit_check" }),
+          formatSseFrame("phase_changed", { seq: 7, fromPhase: "exit_gate", toPhase: "finalize", step: 1, reason: "gate_passed" }),
+          formatSseFrame("phase_changed", { seq: 8, fromPhase: "finalize", toPhase: "done", step: 1, reason: "completed" }),
+          formatSseFrame("done", { seq: 9, finishReason: "stop", usage: { promptTokens: 24, completionTokens: 16 } }),
         ];
       }
       if (action === "revise" || customNote) {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_revise" }),
+          formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+          formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
           formatSseFrame("thinking_delta", {
-            seq: 2,
+            seq: 5,
             delta: `收到第 1 轮自定义修订意见（${customNote || "表单调整"}），正在产出第 2 轮确认方案。`,
           }),
+          formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
           formatSseFrame("hitl_request", {
-            seq: 3,
+            seq: 7,
             requestId: `hitl_form_r2_${runId}`,
             kind: "form",
             prompt: `已按您的意见「${customNote || "表单修改"}」更新第 2 轮方案，请最终确认：`,
@@ -472,33 +487,47 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
             ],
             metadata: { round: 2, maxRevisions: 2, revisionsExhausted: true },
           }),
-          formatSseFrame("done", { seq: 4, finishReason: "hitl_paused", usage: { promptTokens: 52, completionTokens: 22 } }),
+          formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "parked_hitl", step: 1, reason: "hitl_paused" }),
+          formatSseFrame("done", { seq: 9, finishReason: "hitl_paused", usage: { promptTokens: 52, completionTokens: 22 } }),
         ];
       }
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("step_start", { seq: 2, stepId: "st_save_cfg", toolName: "save_alert_policy", title: "保存告警策略" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_confirmed" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+        formatSseFrame("step_start", { seq: 6, stepId: "st_save_cfg", toolName: "save_alert_policy", title: "保存告警策略" }),
         formatSseFrame("step_end", {
-          seq: 3,
+          seq: 7,
           stepId: "st_save_cfg",
           status: "ok",
           latencyMs: 42,
           summary: `通道=${String(vals.channel ?? "slack")}, 阈值=${String(vals.threshold ?? 85)}ms`,
         }),
+        formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "step_done" }),
+        formatSseFrame("phase_changed", { seq: 9, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "budget_ok" }),
         formatSseFrame("content_delta", {
-          seq: 4,
+          seq: 10,
           delta: `已完成告警策略保存：通知通道 **${String(vals.channel ?? "slack")}**，延迟阈值 **${String(vals.threshold ?? 85)} ms**，Warning 通知：**${vals.notifyOnWarn ? "开启" : "关闭"}**。`,
         }),
-        formatSseFrame("done", { seq: 5, finishReason: "stop", usage: { promptTokens: 56, completionTokens: 34 } }),
+        formatSseFrame("phase_changed", { seq: 11, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+        formatSseFrame("phase_changed", { seq: 12, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+        formatSseFrame("phase_changed", { seq: 13, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+        formatSseFrame("done", { seq: 14, finishReason: "stop", usage: { promptTokens: 56, completionTokens: 34 } }),
       ];
     }
 
     if (scenario === "custom_artifact_card") {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("step_start", { seq: 2, stepId: "st_kpi", toolName: "collect_kpi_grid", title: "聚合 Q4 KPI 指标卡" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+        formatSseFrame("step_start", { seq: 6, stepId: "st_kpi", toolName: "collect_kpi_grid", title: "聚合 Q4 KPI 指标卡" }),
         formatSseFrame("custom_artifact", {
-          seq: 3,
+          seq: 7,
           artifactId: "kpi_q4",
           artifactType: "kpi_grid",
           title: "Q4 核心业务指标交付物",
@@ -513,7 +542,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
           },
         }),
         formatSseFrame("custom_artifact", {
-          seq: 4,
+          seq: 8,
           artifactId: "kpi_q4",
           artifactType: "kpi_grid",
           title: "Q4 核心业务指标交付物",
@@ -527,30 +556,41 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
             ],
           },
         }),
-        formatSseFrame("step_end", { seq: 5, stepId: "st_kpi", status: "ok", latencyMs: 55, summary: "已生成 3 项指标卡" }),
+        formatSseFrame("step_end", { seq: 9, stepId: "st_kpi", status: "ok", latencyMs: 55, summary: "已生成 3 项指标卡" }),
+        formatSseFrame("phase_changed", { seq: 10, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "step_done" }),
+        formatSseFrame("phase_changed", { seq: 11, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "budget_ok" }),
         formatSseFrame("content_delta", {
-          seq: 6,
+          seq: 12,
           delta: "## Q4 自定义交付物输出\n\n以下指标卡通过 SSE v1 标准事件 `custom_artifact` 下发并按锚点原位挂载：\n\n[[artifact:kpi_grid:kpi_q4]]\n\n支持任意宿主业务扩展自定义渲染组件。",
         }),
-        formatSseFrame("done", { seq: 7, finishReason: "stop", usage: { promptTokens: 52, completionTokens: 48 } }),
+        formatSseFrame("phase_changed", { seq: 13, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+        formatSseFrame("phase_changed", { seq: 14, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+        formatSseFrame("phase_changed", { seq: 15, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+        formatSseFrame("done", { seq: 16, finishReason: "stop", usage: { promptTokens: 52, completionTokens: 48 } }),
       ];
     }
 
     if (scenario === "hitl_approval" && !hitlResolution) {
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("thinking_delta", { seq: 2, delta: "识别到高风险持久化定时任务写操作，需触发审批门控。" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("thinking_delta", { seq: 5, delta: "识别到高风险持久化定时任务写操作，需触发审批门控。" }),
+        formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
         formatSseFrame("hitl_request", {
-          seq: 3,
+          seq: 7,
           requestId: `hitl_${runId}`,
           kind: "approval",
           prompt: "即将创建「每小时数据健康检查」定时任务，确认批准写入调度器吗？",
+          allowCustomInput: true,
           options: [
             { id: "approve", label: "批准执行", description: "授权本次写入定时任务表" },
             { id: "reject", label: "拒绝取消", description: "中止本次创建请求" },
           ],
         }),
-        formatSseFrame("done", { seq: 4, finishReason: "hitl_paused", usage: { promptTokens: 42, completionTokens: 18 } }),
+        formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "parked_hitl", step: 1, reason: "hitl_paused" }),
+        formatSseFrame("done", { seq: 9, finishReason: "hitl_paused", usage: { promptTokens: 42, completionTokens: 18 } }),
       ];
     }
 
@@ -560,18 +600,28 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       if (action === "cancel" || hitlResolution.approved === false) {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_cancel" }),
+          formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+          formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
           formatSseFrame("content_delta", {
-            seq: 2,
+            seq: 5,
             delta: `已拒绝并取消创建定时任务${customNote ? `（原因：${customNote}）` : ""}，未写入调度器。`,
           }),
-          formatSseFrame("done", { seq: 3, finishReason: "stop", usage: { promptTokens: 28, completionTokens: 18 } }),
+          formatSseFrame("phase_changed", { seq: 6, fromPhase: "call_llm", toPhase: "exit_gate", step: 1, reason: "exit_check" }),
+          formatSseFrame("phase_changed", { seq: 7, fromPhase: "exit_gate", toPhase: "finalize", step: 1, reason: "gate_passed" }),
+          formatSseFrame("phase_changed", { seq: 8, fromPhase: "finalize", toPhase: "done", step: 1, reason: "completed" }),
+          formatSseFrame("done", { seq: 9, finishReason: "stop", usage: { promptTokens: 28, completionTokens: 18 } }),
         ];
       }
       if (action === "revise" || customNote) {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+          formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_revise" }),
+          formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+          formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+          formatSseFrame("phase_changed", { seq: 5, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
           formatSseFrame("hitl_request", {
-            seq: 2,
+            seq: 6,
             requestId: `hitl_r2_${runId}`,
             kind: "approval",
             prompt: `已根据自定义意见「${customNote || "调整周期"}」修订定时任务方案，确认批准执行吗？`,
@@ -581,18 +631,28 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
               { id: "reject", label: "拒绝取消", description: "中止本次创建请求" },
             ],
           }),
-          formatSseFrame("done", { seq: 3, finishReason: "hitl_paused", usage: { promptTokens: 46, completionTokens: 20 } }),
+          formatSseFrame("phase_changed", { seq: 7, fromPhase: "act_tools", toPhase: "parked_hitl", step: 1, reason: "hitl_paused" }),
+          formatSseFrame("done", { seq: 8, finishReason: "hitl_paused", usage: { promptTokens: 46, completionTokens: 20 } }),
         ];
       }
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
-        formatSseFrame("step_start", { seq: 2, stepId: "st_sched", toolName: "schedule_create_job", title: "写入定时调度器" }),
-        formatSseFrame("step_end", { seq: 3, stepId: "st_sched", status: "ok", latencyMs: 38, summary: "job_hourly_health 已激活" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_confirmed" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
+        formatSseFrame("step_start", { seq: 6, stepId: "st_sched", toolName: "schedule_create_job", title: "写入定时调度器" }),
+        formatSseFrame("step_end", { seq: 7, stepId: "st_sched", status: "ok", latencyMs: 38, summary: "job_hourly_health 已激活" }),
+        formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "step_done" }),
+        formatSseFrame("phase_changed", { seq: 9, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "budget_ok" }),
         formatSseFrame("content_delta", {
-          seq: 4,
+          seq: 10,
           delta: "已获审批，成功创建定时任务 **每小时数据健康检查**（间隔 `3600s`），将在下个整点自动无头触发巡检。",
         }),
-        formatSseFrame("done", { seq: 5, finishReason: "stop", usage: { promptTokens: 60, completionTokens: 32 } }),
+        formatSseFrame("phase_changed", { seq: 11, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+        formatSseFrame("phase_changed", { seq: 12, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+        formatSseFrame("phase_changed", { seq: 13, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+        formatSseFrame("done", { seq: 14, finishReason: "stop", usage: { promptTokens: 60, completionTokens: 32 } }),
       ];
     }
 
@@ -608,26 +668,32 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       });
       return [
         formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
+        formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok" }),
+        formatSseFrame("phase_changed", { seq: 3, fromPhase: "route", toPhase: "reconcile", step: 1, reason: "route_chat" }),
+        formatSseFrame("phase_changed", { seq: 4, fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "ready" }),
+        formatSseFrame("phase_changed", { seq: 5, fromPhase: "call_llm", toPhase: "act_tools", step: 1, reason: "tool_calls" }),
         formatSseFrame("async_task_created", {
-          seq: 2,
+          seq: 6,
           taskUid,
           taskType: "deep_report",
           title: "Q4 增长复盘专项报告",
           status: "queued",
         }),
         formatSseFrame("async_task_updated", {
-          seq: 3,
+          seq: 7,
           taskUid,
           status: "running",
           stage: "gather",
           progressPct: 45,
         }),
+        formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "reconcile", step: 1, reason: "task_dispatched" }),
+        formatSseFrame("phase_changed", { seq: 9, fromPhase: "reconcile", toPhase: "call_llm", step: 2, reason: "budget_ok" }),
         formatSseFrame("content_delta", {
-          seq: 4,
+          seq: 10,
           delta: "已将《Q4 增长复盘专项报告》提交至后台异步交付工作台，您可继续提问，生成完毕后卡片将直接附带下载链接。",
         }),
         formatSseFrame("async_task_updated", {
-          seq: 5,
+          seq: 11,
           taskUid,
           status: "succeeded",
           stage: "done",
@@ -640,7 +706,10 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
             storageKey: `deep_report/art_${seqRunCounter}/Q4增长复盘专项报告.md`,
           },
         }),
-        formatSseFrame("done", { seq: 6, finishReason: "stop", usage: { promptTokens: 35, completionTokens: 48 } }),
+        formatSseFrame("phase_changed", { seq: 12, fromPhase: "call_llm", toPhase: "exit_gate", step: 2, reason: "exit_check" }),
+        formatSseFrame("phase_changed", { seq: 13, fromPhase: "exit_gate", toPhase: "finalize", step: 2, reason: "gate_passed" }),
+        formatSseFrame("phase_changed", { seq: 14, fromPhase: "finalize", toPhase: "done", step: 2, reason: "completed" }),
+        formatSseFrame("done", { seq: 15, finishReason: "stop", usage: { promptTokens: 35, completionTokens: 48 } }),
       ];
     }
 
@@ -1143,9 +1212,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return Response.json({
         modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
         capabilities: [
-          { name: "report", version: "1.0.0b4" },
-          { name: "excel", version: "1.0.0b4" },
-          { name: "pdf", version: "1.0.0b4" },
+          { name: "report", version: "1.0.0b6" },
+          { name: "excel", version: "1.0.0b6" },
+          { name: "pdf", version: "1.0.0b6" },
         ],
         features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
       });

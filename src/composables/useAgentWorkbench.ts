@@ -2,10 +2,11 @@ import {
   AgentClient,
   SessionStorageSeqStore,
   type ConversationSummary,
-  type HitlResolution,
   type StreamReconnectEvent,
 } from "@tidaltolabs/agent-client";
 import type {
+  HitlAction,
+  HitlResolution,
   ToolAuditRecord,
   TurnAuditRecord,
   TurnSnapshot,
@@ -13,7 +14,7 @@ import type {
 import {
   ConversationSessionController,
   TaskBoardController,
-  TurnController,
+  createInitialTurnState,
   dehydrateTurnState,
   getTurnPhaseCategory,
   getVisibleSteps,
@@ -25,9 +26,9 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
 
 /**
- * Vue 3 组合式工作台适配器（接入 v1.0.0-beta.4 官方无头编排范式）：
+ * Vue 3 组合式工作台适配器（接入 v1.0.0-beta.6 无头编排范式）：
  * 复用单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` RAF 合帧）、
- * `dehydrateTurnState()`、`getTurnPhaseCategory()` 与 `getVisibleSteps()` 过滤，同步侧边任务看板与 12 态 LT 状态机遥测。
+ * `createInitialTurnState()`、`dehydrateTurnState()`、`getTurnPhaseCategory()` 与 `getVisibleSteps()` 过滤，同步侧边任务看板与 12 态 LT 状态机遥测。
  */
 export function useAgentWorkbench() {
   const backendMode = ref<"mock" | "remote">("mock");
@@ -56,7 +57,7 @@ export function useAgentWorkbench() {
   let runtimeEpoch = 0;
   let resumeAbortController: AbortController | null = null;
 
-  const turnState = shallowRef<TurnViewState>(new TurnController().getState());
+  const turnState = shallowRef<TurnViewState>(createInitialTurnState());
   const taskBoardState = shallowRef<TaskBoardState>(taskBoardController.getState());
 
   const handleReconnect = (ev: StreamReconnectEvent) => {
@@ -142,13 +143,14 @@ export function useAgentWorkbench() {
     buildHitlResolution: (
       optionId: string,
       approved = true,
-      extra?: { action?: "confirm" | "revise" | "cancel"; customInput?: string }
-    ) => getSession().turnController.buildHitlResolution(optionId, approved, undefined, extra),
+      payload?: Record<string, unknown>,
+      extra?: { action?: HitlAction; customInput?: string | null }
+    ) => getSession().turnController.buildHitlResolution(optionId, approved, payload, extra),
     buildFormHitlResolution: (
       values: Record<string, unknown>,
       selectedOptionIds?: string[],
       approved?: boolean,
-      extra?: { action?: "confirm" | "revise" | "cancel"; customInput?: string }
+      extra?: { action?: HitlAction; customInput?: string | null }
     ) => getSession().turnController.buildFormHitlResolution(values, selectedOptionIds, approved, extra),
   };
 
@@ -237,7 +239,7 @@ export function useAgentWorkbench() {
 
   async function submitHitlForm(
     values: Record<string, unknown>,
-    action: "confirm" | "revise" | "cancel" = "confirm",
+    action: HitlAction = "confirm",
     customInput?: string
   ): Promise<void> {
     const resolution = turnController.buildFormHitlResolution(
