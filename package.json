@@ -19,9 +19,9 @@
     "check": "pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "@tidaltolabs/agent-client": "^1.0.0-beta.6",
+    "@tidaltolabs/agent-client": "^1.0.0-beta.7",
     "@tidaltolabs/agent-protocol": "^1.0.0-beta.6",
-    "@tidaltolabs/agent-state": "^1.0.0-beta.6",
+    "@tidaltolabs/agent-state": "^1.0.0-beta.7",
     "@tidaltolabs/markdown-mermaid": "^0.1.0",
     "@tidaltolabs/markdown-stream": "^0.2.0",
     "@tidaltolabs/table-export": "^0.1.0",

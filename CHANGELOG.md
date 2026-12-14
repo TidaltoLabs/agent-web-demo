@@ -2,7 +2,7 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
-## [1.0.0-beta.7] - Unreleased
+## [1.0.0-beta.7] - 2026-12-14
 
 ### Added & Changed
 - **M19 · `HitlPromptCard` 加固与 `ReportReaderDrawer` 在线报告阅读样板（`v1.0.0-beta.7`）**：
