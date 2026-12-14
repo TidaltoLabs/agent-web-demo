@@ -1,9 +1,10 @@
-import { AgentClient } from "@tidaltolabs/agent-client";
+import { AgentClient, AgentClientError } from "@tidaltolabs/agent-client";
 import { isAllowedTransition } from "@tidaltolabs/agent-protocol";
-import { TurnController } from "@tidaltolabs/agent-state";
+import { TaskBoardController, TurnController } from "@tidaltolabs/agent-state";
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import AgentWorkbench from "../src/components/AgentWorkbench.vue";
+import HitlPromptCard from "../src/components/HitlPromptCard.vue";
 import { DEMO_SCENARIOS, createMockAgentFetch } from "../src/mock/mockFetch.js";
 
 async function waitForSettled(): Promise<void> {
@@ -340,5 +341,88 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
         expect(maskedTool!.status).toBe("warn");
       }
     }
+  });
+
+  it("支持 HitlPromptCard 多选选项、404 结构化错误码与 TaskBoardController 会话隔离", async () => {
+    const reqPayload = {
+      requestId: "req_multi_b6",
+      kind: "clarification" as const,
+      prompt: "请选择需要导出的模块",
+      multiSelect: true,
+      options: [
+        { id: "opt_a", label: "指标总览" },
+        { id: "opt_b", label: "审计明细" },
+        { id: "opt_c", label: "异常趋势" },
+      ],
+    };
+
+    // 1. HitlPromptCard multiSelect 选项提交 resolveMulti 与 TurnController.buildFormHitlResolution
+    const hitlWrapper = mount(HitlPromptCard, {
+      props: { request: reqPayload },
+    });
+    await hitlWrapper.get('[data-option-checkbox="opt_a"]').setValue(true);
+    await hitlWrapper.get('[data-option-checkbox="opt_b"]').setValue(true);
+    await hitlWrapper.get('[data-testid="hitl-multi-submit"]').trigger("click");
+
+    const emitted = hitlWrapper.emitted("resolveMulti");
+    expect(emitted).toBeTruthy();
+    expect(emitted![0]).toEqual([["opt_a", "opt_b"], true, "confirm", undefined]);
+
+    const ctrl = new TurnController();
+    ctrl.applyFrame({
+      seq: 1,
+      event: "hitl_request",
+      payload: { seq: 1, ...reqPayload },
+    });
+    const built = ctrl.buildFormHitlResolution({}, ["opt_a", "opt_b"], true, { action: "confirm" });
+    expect(built?.selectedOptionIds).toEqual(["opt_a", "opt_b"]);
+
+    // 2. AgentClient 对 mockFetch 404 响应能提取 CONVERSATION_NOT_FOUND + X-Error-Code 且不可重试
+    const client = new AgentClient({
+      baseUrl: "http://mock.local",
+      fetchImpl: createMockAgentFetch(),
+    });
+    let caught: unknown;
+    try {
+      await client.getConversationDetail("nonexistent_conv");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AgentClientError);
+    const errObj = caught as AgentClientError;
+    expect(errObj.status).toBe(404);
+    expect(errObj.code).toBe("CONVERSATION_NOT_FOUND");
+    expect(errObj.retryable).toBe(false);
+
+    // 3. TaskBoardController 绑定 conv_demo_1 后忽略其他会话的 async_task_created 帧
+    const board = new TaskBoardController();
+    board.bindConversation("conv_demo_1");
+    board.applyFrame({
+      seq: 1,
+      event: "async_task_created",
+      payload: {
+        seq: 1,
+        taskUid: "task_other",
+        taskType: "pdf_export",
+        title: "其他会话导出",
+        status: "queued",
+        conversationUid: "conv_other",
+      } as never,
+    });
+    expect(board.getState().tasks).toHaveLength(0);
+
+    board.applyFrame({
+      seq: 2,
+      event: "async_task_created",
+      payload: {
+        seq: 2,
+        taskUid: "task_mine",
+        taskType: "pdf_export",
+        title: "当前会话导出",
+        status: "queued",
+        conversationUid: "conv_demo_1",
+      } as never,
+    });
+    expect(board.getState().tasks.map((t) => t.taskUid)).toEqual(["task_mine"]);
   });
 });

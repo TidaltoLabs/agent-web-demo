@@ -292,9 +292,11 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
   function detectScenario(
     message: string,
     hitlResolution?: {
-      approved?: boolean;
-      action?: "confirm" | "revise" | "cancel";
-      customInput?: string;
+      selectedOptionId?: string | null;
+      selectedOptionIds?: string[];
+      approved?: boolean | null;
+      action?: "confirm" | "revise" | "cancel" | null;
+      customInput?: string | null;
       payload?: Record<string, unknown>;
     }
   ): DemoScenarioId {
@@ -319,9 +321,11 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     runId: string,
     conversationUid: string,
     hitlResolution?: {
-      approved?: boolean;
-      action?: "confirm" | "revise" | "cancel";
-      customInput?: string;
+      selectedOptionId?: string | null;
+      selectedOptionIds?: string[];
+      approved?: boolean | null;
+      action?: "confirm" | "revise" | "cancel" | null;
+      customInput?: string | null;
       payload?: Record<string, unknown>;
     }
   ): string[] {
@@ -1065,9 +1069,11 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     message?: string;
     conversationUid?: string;
     hitlResolution?: {
-      approved?: boolean;
-      action?: "confirm" | "revise" | "cancel";
-      customInput?: string;
+      selectedOptionId?: string | null;
+      selectedOptionIds?: string[];
+      approved?: boolean | null;
+      action?: "confirm" | "revise" | "cancel" | null;
+      customInput?: string | null;
       payload?: Record<string, unknown>;
       requestId?: string;
     };
@@ -1102,6 +1108,16 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     runs.set(runId, stored);
     activeConvRun.set(conversationUid, runId);
     return stored;
+  }
+
+  function jsonError(status: number, code: string, message: string): Response {
+    return new Response(JSON.stringify({ detail: { code, message } }), {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Error-Code": code,
+      },
+    });
   }
 
   return async (input, init) => {
@@ -1165,7 +1181,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       const cid = decodeURIComponent(convDetailMatch[1]!);
       if (method === "GET") {
         const conv = conversations.get(cid);
-        if (!conv) return new Response("Not found", { status: 404 });
+        if (!conv) return jsonError(404, "CONVERSATION_NOT_FOUND", `会话 ${cid} 不存在。`);
         const rid = activeConvRun.get(cid) ?? null;
         const run = rid ? runs.get(rid) : null;
         return Response.json({
@@ -1176,7 +1192,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       }
       if (method === "PATCH") {
         const conv = conversations.get(cid);
-        if (!conv) return new Response("Not found", { status: 404 });
+        if (!conv) return jsonError(404, "CONVERSATION_NOT_FOUND", `会话 ${cid} 不存在。`);
         const patch = JSON.parse(String(init?.body ?? "{}")) as Partial<ConversationSummary>;
         const updated: ConversationSummary = {
           ...conv,
@@ -1200,7 +1216,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       const runId = decodeURIComponent(streamMatch[1]!);
       const run = runs.get(runId);
       if (!run) {
-        return new Response("run not found", { status: 404 });
+        return jsonError(404, "RUN_NOT_FOUND", `运行 ${runId} 不存在或已过期。`);
       }
       const afterSeq = Number(url.searchParams.get("afterSeq") ?? "0");
       log(`GET /runs/${runId}/stream?afterSeq=${afterSeq}`);
@@ -1248,6 +1264,6 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return Response.json({ cancelled: Boolean(r) });
     }
 
-    return new Response("Not found", { status: 404 });
+    return jsonError(404, "ROUTE_NOT_FOUND", `未匹配接口: ${url.pathname}`);
   };
 }

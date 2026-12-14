@@ -10,6 +10,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   resolve: [optionId: string, approved: boolean, action?: HitlActionKind, customInput?: string];
+  resolveMulti: [optionIds: string[], approved: boolean, action?: HitlActionKind, customInput?: string];
   resolveForm: [values: Record<string, unknown>, action?: HitlActionKind, customInput?: string];
 }>();
 
@@ -48,12 +49,14 @@ const customInputPlaceholder = computed(
 
 const formValues = reactive<Record<string, unknown>>({});
 const fieldCustomDraft = reactive<Record<string, string>>({});
+const multiSelectedIds = ref<string[]>([]);
 const customInput = ref<string>("");
 
 watch(
   () => props.request,
   (req) => {
     customInput.value = "";
+    multiSelectedIds.value = [];
     for (const key of Object.keys(formValues)) {
       delete formValues[key];
     }
@@ -122,6 +125,23 @@ function handleOptionClick(optionId: string): void {
   const resolvedAction: HitlAction =
     metaAction ?? (optionId === "revise" || Boolean(trimmed) ? "revise" : "confirm");
   emit("resolve", optionId, true, resolvedAction, trimmed || undefined);
+}
+
+function toggleOptionMultiSelect(optionId: string, checked: boolean): void {
+  const next = new Set(multiSelectedIds.value);
+  if (checked) {
+    next.add(optionId);
+  } else {
+    next.delete(optionId);
+  }
+  multiSelectedIds.value = Array.from(next);
+}
+
+function submitOptionMultiSelect(): void {
+  const trimmed = customInput.value.trim();
+  const ids = [...multiSelectedIds.value];
+  if (ids.length === 0 && !trimmed) return;
+  emit("resolveMulti", ids, true, trimmed ? "revise" : "confirm", trimmed || undefined);
 }
 
 function submitCustomOption(): void {
@@ -303,7 +323,28 @@ function submitCustomOption(): void {
     </form>
 
     <div v-else class="hitl-option-panel">
-      <div class="hitl-options">
+      <div v-if="request.multiSelect" class="hitl-multiselect" data-testid="hitl-option-multiselect">
+        <label v-for="opt in request.options" :key="opt.id" class="hitl-checkbox">
+          <input
+            type="checkbox"
+            :value="opt.id"
+            :checked="multiSelectedIds.includes(opt.id)"
+            :data-option-checkbox="opt.id"
+            @change="toggleOptionMultiSelect(opt.id, ($event.target as HTMLInputElement).checked)"
+          />
+          <span>{{ opt.label }}</span>
+        </label>
+        <button
+          type="button"
+          class="hitl-btn hitl-btn-primary"
+          data-testid="hitl-multi-submit"
+          :disabled="multiSelectedIds.length === 0 && !customInput.trim()"
+          @click="submitOptionMultiSelect"
+        >
+          {{ request.submitLabel || "确认所选" }}
+        </button>
+      </div>
+      <div v-else class="hitl-options">
         <button
           v-for="(opt, idx) in request.options"
           :key="opt.id"

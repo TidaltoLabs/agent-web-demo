@@ -73,6 +73,7 @@ export function useAgentWorkbench() {
     unsubSession?.();
     sessionInstance?.dispose();
     taskBoardController.stopAutoRefresh();
+    taskBoardController.bindConversation(conversationUid.value);
     conversations.value = [];
     historyTurns.value = [];
     turnAudits.value = [];
@@ -194,6 +195,7 @@ export function useAgentWorkbench() {
     const epoch = runtimeEpoch;
     resumeAbortController?.abort();
     conversationUid.value = targetCid;
+    taskBoardController.bindConversation(targetCid);
     const session = getSession();
     await session.selectConversation(targetCid);
     if (epoch !== runtimeEpoch) return;
@@ -219,6 +221,7 @@ export function useAgentWorkbench() {
     const epoch = runtimeEpoch;
     resumeAbortController?.abort();
     reconnectEvents.value = [];
+    taskBoardController.bindConversation(conversationUid.value);
     const session = getSession();
     const client = getClient();
     const resolvedCid = await session.sendMessage(message, {
@@ -230,6 +233,7 @@ export function useAgentWorkbench() {
       return;
     }
     conversationUid.value = resolvedCid || conversationUid.value;
+    taskBoardController.bindConversation(conversationUid.value);
     await Promise.all([
       taskBoardController.refresh(client, conversationUid.value).catch(() => undefined),
       loadConversations().catch(() => undefined),

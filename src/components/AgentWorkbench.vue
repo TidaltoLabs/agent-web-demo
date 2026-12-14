@@ -71,6 +71,23 @@ async function handleHitlFormResolve(
 ): Promise<void> {
   await submitHitlForm(values, action, customInput);
 }
+
+async function handleHitlMultiResolve(
+  optionIds: string[],
+  approved: boolean,
+  action?: HitlAction,
+  customInput?: string
+): Promise<void> {
+  const resolution = turnController.buildFormHitlResolution(
+    {},
+    optionIds,
+    approved,
+    { action, customInput }
+  );
+  if (!resolution) return;
+  const label = optionIds.join(",") || customInput || "确认提交";
+  await sendMessage(`多选确认: ${label}`, resolution);
+}
 </script>
 
 <template>
@@ -144,6 +161,7 @@ async function handleHitlFormResolve(
           v-if="turnState.pendingHitl && turnState.status === 'awaiting_hitl'"
           :request="turnState.pendingHitl"
           @resolve="handleHitlResolve"
+          @resolve-multi="handleHitlMultiResolve"
           @resolve-form="handleHitlFormResolve"
         />
 
