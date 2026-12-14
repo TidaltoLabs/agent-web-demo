@@ -533,7 +533,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
           JSON.stringify({
             title: "竞态新响应",
             pageCount: 2,
-            html: '<div class="reader-page">最新分页响应内容</div>',
+            html: '<!doctype html><html><head><style>.page{color:#111;}</style><script>window.evil=1</script></head><body><div class="reader-page" onclick="hack()">最新分页响应内容</div></body></html>',
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
@@ -585,8 +585,15 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     // 连续预览仍在挂起，立即切换至分页预览（即时返回）
     await drawerWrapper.get('[data-testid="reader-mode-paginated"]').trigger("click");
     await flushPromises();
-    const iframeBefore = drawerWrapper.get('[data-testid="reader-iframe"]').attributes("srcdoc") ?? "";
+    const iframeEl = drawerWrapper.get('[data-testid="reader-iframe"]');
+    expect(iframeEl.attributes("sandbox")).toBe("");
+    const iframeBefore = iframeEl.attributes("srcdoc") ?? "";
     expect(iframeBefore).toContain("最新分页响应内容");
+    // 完整保留 <head><style> 且禁止破坏性 <\/style> 转义，同时剥离脚本与内联事件
+    expect(iframeBefore).toContain("<style>.page{color:#111;}</style>");
+    expect(iframeBefore).not.toContain("<\\/style>");
+    expect(iframeBefore).not.toContain("<script");
+    expect(iframeBefore).not.toContain("onclick=");
 
     // 此时释放早期较慢的连续预览响应，应被序列号守卫直接丢弃
     slowGate.release?.();

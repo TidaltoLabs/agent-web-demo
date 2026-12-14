@@ -45,8 +45,10 @@ const pageCount = ref<number>(1);
 const rawPreviewHtml = ref<string>("");
 
 let activeReqSeq = 0;
+let activeExportSeq = 0;
 let zoomTimer: ReturnType<typeof setTimeout> | null = null;
 let activeAbort: AbortController | null = null;
+let exportAbort: AbortController | null = null;
 
 function effectiveFetch(): typeof fetch {
   return props.fetchImpl ?? globalThis.fetch.bind(globalThis);
@@ -65,9 +67,17 @@ function escapeHtml(text: string): string {
 }
 
 function sanitizePreviewFragment(htmlText: string): string {
-  return htmlText
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-    .replace(/<\/style>/gi, "<\\/style>");
+  // 若下游返回完整 HTML 文档，保留 <head> 内 <style> 并提取 <body> 片段（严禁破坏性转义 </style>，避免引发 RAWTEXT 吞噬正文白屏）
+  const headStyles = Array.from(htmlText.matchAll(/<head\b[^>]*>([\s\S]*?)<\/head\s*>/gi))
+    .flatMap((m) => Array.from((m[1] || "").matchAll(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi)).map((s) => s[0]))
+    .join("\n");
+  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(htmlText);
+  const extracted = bodyMatch ? `${headStyles}\n${bodyMatch[1] ?? ""}` : htmlText;
+  return extracted
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript\s*:/gi, "blocked:");
 }
 
 function buildSafeSrcdoc(bodyHtml: string, currentMode: ReaderPreviewMode, zoom: number, title: string): string {
@@ -111,6 +121,10 @@ function clearPendingAsync(): void {
   activeAbort?.abort();
   activeAbort = null;
   activeReqSeq += 1;
+  exportAbort?.abort();
+  exportAbort = null;
+  activeExportSeq += 1;
+  exporting.value = false;
 }
 
 async function loadPreview(): Promise<void> {
@@ -188,34 +202,56 @@ function scheduleZoom(nextZoom: number): void {
 }
 
 async function exportPdf(): Promise<void> {
-  if (!props.task || exporting.value) return;
+  if (!props.open || !props.task || exporting.value) return;
+  const targetTask = props.task;
+  const targetTaskUid = targetTask.taskUid;
+  const myExpSeq = ++activeExportSeq;
+  exportAbort?.abort();
+  const ac = new AbortController();
+  exportAbort = ac;
+
   exporting.value = true;
   exportStatus.value = "";
   errorMessage.value = null;
   const base = normalizedBaseUrl();
-  const encodedUid = encodeURIComponent(props.task.taskUid);
+  const encodedUid = encodeURIComponent(targetTaskUid);
   try {
     const resp = await effectiveFetch()(`${base}/tasks/${encodedUid}/report/pdf`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: ac.signal,
       body: JSON.stringify({
-        title: props.task.title,
+        title: targetTask.title,
         theme: selectedTheme.value,
         scale: zoomPct.value / 100,
       }),
     });
+    if (myExpSeq !== activeExportSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+      return;
+    }
     if (!resp.ok) {
       errorMessage.value = `PDF 导出失败（HTTP ${resp.status}）`;
       return;
     }
     const buf = await resp.arrayBuffer();
-    const outName = (props.task.artifact?.filename || props.task.title || "report").replace(/\.md$/i, "") + ".pdf";
+    if (myExpSeq !== activeExportSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+      return;
+    }
+    const outName = (targetTask.artifact?.filename || targetTask.title || "report").replace(/\.md$/i, "") + ".pdf";
     exportStatus.value = `已导出 PDF：${outName}（${buf.byteLength} B）`;
     emit("exported", outName, buf.byteLength);
   } catch (err) {
+    if (myExpSeq !== activeExportSeq || ac.signal.aborted) {
+      return;
+    }
     errorMessage.value = err instanceof Error ? err.message : "PDF 导出异常";
   } finally {
-    exporting.value = false;
+    if (myExpSeq === activeExportSeq) {
+      exporting.value = false;
+      if (exportAbort === ac) {
+        exportAbort = null;
+      }
+    }
   }
 }
 
@@ -349,7 +385,7 @@ onUnmounted(() => {
         </div>
         <iframe
           v-else
-          sandbox="allow-same-origin"
+          sandbox=""
           :srcdoc="renderedSrcdoc"
           class="reader-iframe"
           data-testid="reader-iframe"
