@@ -210,7 +210,10 @@ export function useAgentWorkbench() {
         ...dehydrated,
         conversationUid: dehydrated.conversationUid || targetCid,
       });
+    } else if (!snap.activeRunId) {
+      session.turnController.reset();
     }
+    await taskBoardController.refresh(getClient(), targetCid).catch(() => undefined);
     appendLog(`切换会话 ${targetCid} -> 水合 ${historyTurns.value.length} 条历史消息`);
   }
 
@@ -248,7 +251,7 @@ export function useAgentWorkbench() {
   ): Promise<void> {
     const resolution = turnController.buildFormHitlResolution(
       values,
-      [action],
+      action === "cancel" ? undefined : [action],
       action !== "cancel",
       { action, customInput }
     );
@@ -265,6 +268,7 @@ export function useAgentWorkbench() {
     resumeAbortController = ac;
     const client = getClient();
     const session = getSession();
+    taskBoardController.bindConversation(conversationUid.value);
     taskBoardController.startAutoRefresh(client, { conversationUid: conversationUid.value, intervalMs: 1500 });
     try {
       const resumedRunId = await session.turnController.resumeIfActive(client, conversationUid.value, {
@@ -279,6 +283,10 @@ export function useAgentWorkbench() {
         loadConversations().catch(() => undefined),
         refreshAudits().catch(() => undefined),
       ]);
+      const boardTasks = taskBoardController.getState().tasks;
+      if (resumedRunId === null && !boardTasks.some((t) => t.status === "queued" || t.status === "running")) {
+        taskBoardController.stopAutoRefresh();
+      }
       return resumedRunId;
     } finally {
       if (resumeAbortController === ac) {

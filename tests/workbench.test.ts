@@ -424,5 +424,31 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       } as never,
     });
     expect(board.getState().tasks.map((t) => t.taskUid)).toEqual(["task_mine"]);
+
+    // 4. multiSelect 面板支持取消按钮并触发 resolve("cancel", false, "cancel")
+    await hitlWrapper.get('[data-testid="hitl-multi-cancel"]').trigger("click");
+    const cancelEmitted = hitlWrapper.emitted("resolve");
+    expect(cancelEmitted).toBeTruthy();
+    expect(cancelEmitted![0]).toEqual(["cancel", false, "cancel", undefined]);
+
+    // 5. mockFetch 规范审计字段与 /tasks?conversationUid & /runs/:id/cancel 隔离
+    const mFetch = createMockAgentFetch();
+    const auditResp = await mFetch("http://mock.local/audits/turns");
+    const audits = (await auditResp.json()) as Array<{ guardSource: string }>;
+    expect(audits[0]?.guardSource).toBe("decision_model");
+
+    const tasksOther = await (await mFetch("http://mock.local/tasks?conversationUid=conv_empty")).json();
+    expect(tasksOther).toEqual([]);
+    const runStart = await (
+      await mFetch("http://mock.local/runs", {
+        method: "POST",
+        body: JSON.stringify({ conversationUid: "conv_cancel_test", message: "hello" }),
+      })
+    ).json();
+    await mFetch(`http://mock.local/runs/${runStart.runId}/cancel`, { method: "POST" });
+    const activeAfterCancel = await (
+      await mFetch("http://mock.local/conversations/conv_cancel_test/active-run")
+    ).json();
+    expect(activeAfterCancel.activeRunId).toBeNull();
   });
 });

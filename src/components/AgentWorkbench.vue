@@ -166,7 +166,7 @@ async function handleHitlMultiResolve(
         />
 
         <StreamingMarkdownView
-          :content="turnState.status === 'completed' || turnState.status === 'awaiting_hitl' ? turnState.cleanContent : turnState.content"
+          :content="isStreaming ? turnState.content : (turnState.cleanContent || turnState.content)"
           :is-streaming="isStreaming"
           :charts-by-id="turnState.chartsById"
           :custom-artifacts-by-id="turnState.customArtifactsById"

@@ -1244,7 +1244,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
 
     // 5. 任务列表 / 取消 / 运行取消
     if (url.pathname === "/tasks" && method === "GET") {
-      return Response.json(Array.from(tasks.values()));
+      const cidFilter = url.searchParams.get("conversationUid");
+      const allTasks = Array.from(tasks.values());
+      return Response.json(cidFilter ? allTasks.filter((t) => t.conversationUid === cidFilter) : allTasks);
     }
     const cancelTaskMatch = /^\/tasks\/([^/]+)\/cancel$/.exec(url.pathname);
     if (cancelTaskMatch && method === "POST") {
@@ -1260,7 +1262,12 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     if (cancelRunMatch && method === "POST") {
       const rid = decodeURIComponent(cancelRunMatch[1]!);
       const r = runs.get(rid);
-      if (r) r.active = false;
+      if (r) {
+        r.active = false;
+        if (activeConvRun.get(r.conversationUid) === rid) {
+          activeConvRun.delete(r.conversationUid);
+        }
+      }
       return Response.json({ cancelled: Boolean(r) });
     }
 

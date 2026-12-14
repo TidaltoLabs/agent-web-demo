@@ -343,6 +343,14 @@ function submitCustomOption(): void {
         >
           {{ request.submitLabel || "确认所选" }}
         </button>
+        <button
+          type="button"
+          class="hitl-btn hitl-btn-cancel"
+          data-testid="hitl-multi-cancel"
+          @click="emit('resolve', 'cancel', false, 'cancel', customInput.trim() || undefined)"
+        >
+          取消
+        </button>
       </div>
       <div v-else class="hitl-options">
         <button
