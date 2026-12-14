@@ -6,6 +6,7 @@ import { DEMO_SCENARIOS, type DemoScenarioMeta } from "../mock/mockFetch.js";
 import AsyncTaskPanel from "./AsyncTaskPanel.vue";
 import AuditObserverPanel from "./AuditObserverPanel.vue";
 import HitlPromptCard from "./HitlPromptCard.vue";
+import ReportReaderDrawer from "./ReportReaderDrawer.vue";
 import StepTimeline from "./StepTimeline.vue";
 import StreamingMarkdownView from "./StreamingMarkdownView.vue";
 import ThinkingCard from "./ThinkingCard.vue";
@@ -23,6 +24,8 @@ const {
   visibleSteps,
   phaseCategory,
   taskBoardState,
+  activeReaderTask,
+  activeFetch,
   isStreaming,
   turnController,
   selectConversation,
@@ -32,6 +35,8 @@ const {
   resumeIfActive,
   cancelCurrentRun,
   cancelTask,
+  openReportReader,
+  closeReportReader,
 } = useAgentWorkbench();
 
 const promptInput = ref<string>(DEMO_SCENARIOS[0]?.defaultPrompt ?? "");
@@ -185,7 +190,11 @@ async function handleHitlMultiResolve(
       </section>
 
       <aside class="side-col">
-        <AsyncTaskPanel :board="taskBoardState" @cancel-task="cancelTask" />
+        <AsyncTaskPanel
+          :board="taskBoardState"
+          @cancel-task="cancelTask"
+          @open-reader="openReportReader"
+        />
 
         <AuditObserverPanel
           :turn-audits="turnAudits"
@@ -201,6 +210,14 @@ async function handleHitlMultiResolve(
         </div>
       </aside>
     </main>
+
+    <ReportReaderDrawer
+      :open="activeReaderTask !== null"
+      :task="activeReaderTask"
+      :fetch-impl="activeFetch"
+      :base-url="backendMode === 'mock' ? '' : remoteBaseUrl"
+      @close="closeReportReader"
+    />
   </div>
 </template>
 

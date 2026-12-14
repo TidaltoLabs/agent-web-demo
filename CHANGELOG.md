@@ -2,6 +2,14 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.7] - Unreleased
+
+### Added & Changed
+- **M19 · `HitlPromptCard` 加固与 `ReportReaderDrawer` 在线报告阅读样板（`v1.0.0-beta.7`）**：
+  - `HitlPromptCard.vue`：全面接入 `@tidaltolabs/agent-state` 的 `createInitialHitlFormValues`、`getHitlRevisionMeta`、`validateHitlFormValues` 与 `stripProtectedHitlKeys`，新增 `resolved`/`disabled`/`resolvedSummary` 已确认折叠态与轮次徽标，`topic`/`locked_outline` 支持多行输入，`number` 字段缺失不再误填 `0`，`revisionsExhausted` 耗尽后强制禁止确认动作退回 `revise` 消除死锁；
+  - 新增纯 Vue 3 组件 `ReportReaderDrawer.vue`：支持连续阅读 / 分页预览切换、缩放防抖、请求序列号 monotonic 竞态丢弃、安全 `srcdoc` 样式注入与 PDF 导出；
+  - `AsyncTaskPanel.vue`、`useAgentWorkbench.ts`、`AgentWorkbench.vue` 与 `mockFetch.ts` 接入 `/tasks/:id/report/{preview,paged-preview,pdf}` 与 `/tasks/:id/artifact/download` 四个模拟端点，补齐 M19 集成单测。
+
 ## [1.0.0-beta.6] - Unreleased
 
 ### Changed

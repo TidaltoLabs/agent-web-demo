@@ -5,6 +5,7 @@ import {
   type StreamReconnectEvent,
 } from "@tidaltolabs/agent-client";
 import type {
+  AsyncTaskRecord,
   HitlAction,
   HitlResolution,
   ToolAuditRecord,
@@ -59,6 +60,10 @@ export function useAgentWorkbench() {
 
   const turnState = shallowRef<TurnViewState>(createInitialTurnState());
   const taskBoardState = shallowRef<TaskBoardState>(taskBoardController.getState());
+  const activeReaderTask = shallowRef<AsyncTaskRecord | null>(null);
+  const activeFetch = computed<typeof fetch>(() =>
+    backendMode.value === "mock" ? mockFetch : globalThis.fetch.bind(globalThis)
+  );
 
   const handleReconnect = (ev: StreamReconnectEvent) => {
     reconnectEvents.value = [...reconnectEvents.value, ev];
@@ -304,6 +309,14 @@ export function useAgentWorkbench() {
     await taskBoardController.cancelTask(getClient(), taskUid);
   }
 
+  function openReportReader(task: AsyncTaskRecord): void {
+    activeReaderTask.value = task;
+  }
+
+  function closeReportReader(): void {
+    activeReaderTask.value = null;
+  }
+
   return {
     backendMode,
     remoteBaseUrl,
@@ -318,6 +331,8 @@ export function useAgentWorkbench() {
     visibleSteps,
     phaseCategory,
     taskBoardState,
+    activeReaderTask,
+    activeFetch,
     isStreaming,
     turnController,
     taskBoardController,
@@ -329,5 +344,7 @@ export function useAgentWorkbench() {
     resumeIfActive,
     cancelCurrentRun,
     cancelTask,
+    openReportReader,
+    closeReportReader,
   };
 }

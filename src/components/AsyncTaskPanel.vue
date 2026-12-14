@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AsyncTaskRecord } from "@tidaltolabs/agent-protocol";
 import type { TaskBoardState } from "@tidaltolabs/agent-state";
 
 defineProps<{
@@ -7,7 +8,15 @@ defineProps<{
 
 defineEmits<{
   cancelTask: [taskUid: string];
+  openReader: [task: AsyncTaskRecord];
 }>();
+
+function isReadableReportTask(task: AsyncTaskRecord): boolean {
+  if (task.status !== "succeeded") return false;
+  if (task.taskType === "deep_report") return true;
+  const fname = task.artifact?.filename?.toLowerCase() ?? "";
+  return fname.endsWith(".md") || fname.endsWith(".pdf");
+}
 </script>
 
 <template>
@@ -40,6 +49,16 @@ defineEmits<{
       </div>
       <div v-if="task.artifact" class="artifact-link">
         产出文件：<code>{{ task.artifact.filename }}</code> ({{ task.artifact.sizeBytes }} B)
+        <button
+          v-if="isReadableReportTask(task)"
+          type="button"
+          class="reader-btn"
+          data-testid="open-reader-btn"
+          :data-task-uid="task.taskUid"
+          @click="$emit('openReader', task)"
+        >
+          在线阅读
+        </button>
       </div>
     </div>
   </aside>
@@ -108,5 +127,18 @@ defineEmits<{
 .artifact-link {
   margin-top: 6px;
   color: #166534;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.reader-btn {
+  border: 1px solid #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
 }
 </style>

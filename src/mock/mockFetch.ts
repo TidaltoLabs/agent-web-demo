@@ -489,7 +489,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
                 fieldType: "text",
               },
             ],
-            metadata: { round: 2, maxRevisions: 2, revisionsExhausted: true },
+            metadata: { round: 2, roundNum: 2, maxRevisions: 2, revisionsExhausted: true },
           }),
           formatSseFrame("phase_changed", { seq: 8, fromPhase: "act_tools", toPhase: "parked_hitl", step: 1, reason: "hitl_paused" }),
           formatSseFrame("done", { seq: 9, finishReason: "hitl_paused", usage: { promptTokens: 52, completionTokens: 22 } }),
@@ -1269,6 +1269,73 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         }
       }
       return Response.json({ cancelled: Boolean(r) });
+    }
+
+    // 6. 报告在线阅读（连续/分页预览）、PDF 导出与产物下载（M19）
+    const reportPreviewMatch = /^\/tasks\/([^/]+)\/report\/preview$/.exec(url.pathname);
+    if (reportPreviewMatch && method === "GET") {
+      const tid = decodeURIComponent(reportPreviewMatch[1]!);
+      const t = tasks.get(tid);
+      if (!t) {
+        return jsonError(404, "TASK_NOT_FOUND", `未找到报告任务: ${tid}`);
+      }
+      log(`GET /tasks/${tid}/report/preview`);
+      return Response.json({
+        taskUid: t.taskUid,
+        title: t.title,
+        markdown: `# ${t.title}\n\n## 一、核心结论\n- 华东与华南区 Q4 营收保持稳健增长。`,
+        html: `<article class="report-article"><h1>${t.title}</h1><h2>一、核心结论</h2><p>连续预览模式：全量指标经过 CommonMark 严格清洗，零数据图表已过滤。</p><table><thead><tr><th>区域</th><th>营收增速</th></tr></thead><tbody><tr><td>华东区</td><td>+34.2%</td></tr><tr><td>华南区</td><td>+28.6%</td></tr></tbody></table></article>`,
+      });
+    }
+    const reportPagedMatch = /^\/tasks\/([^/]+)\/report\/paged-preview$/.exec(url.pathname);
+    if (reportPagedMatch && method === "GET") {
+      const tid = decodeURIComponent(reportPagedMatch[1]!);
+      const t = tasks.get(tid);
+      if (!t) {
+        return jsonError(404, "TASK_NOT_FOUND", `未找到报告任务: ${tid}`);
+      }
+      const theme = url.searchParams.get("theme") || "formal-report";
+      const scale = url.searchParams.get("scale") || "1.00";
+      log(`GET /tasks/${tid}/report/paged-preview?theme=${theme}&scale=${scale}`);
+      return Response.json({
+        taskUid: t.taskUid,
+        title: t.title,
+        theme,
+        pageCount: 2,
+        html: `<div class="reader-page" data-page="1" data-theme="${theme}"><h1>${t.title}</h1><p>第 1 页 · 排版主题 ${theme}（缩放 ${scale}）</p></div><div class="reader-page" data-page="2"><p>第 2 页 · 关键明细与行动建议。</p></div>`,
+      });
+    }
+    const reportPdfMatch = /^\/tasks\/([^/]+)\/report\/pdf$/.exec(url.pathname);
+    if (reportPdfMatch && method === "POST") {
+      const tid = decodeURIComponent(reportPdfMatch[1]!);
+      const t = tasks.get(tid);
+      if (!t) {
+        return jsonError(404, "TASK_NOT_FOUND", `未找到报告任务: ${tid}`);
+      }
+      log(`POST /tasks/${tid}/report/pdf`);
+      return new Response("%PDF-1.4\n1 0 obj<</Type /Catalog>>endobj\n%%EOF\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(t.title)}.pdf"`,
+        },
+      });
+    }
+    const artifactDownloadMatch = /^\/tasks\/([^/]+)\/artifact\/download$/.exec(url.pathname);
+    if (artifactDownloadMatch && method === "GET") {
+      const tid = decodeURIComponent(artifactDownloadMatch[1]!);
+      const t = tasks.get(tid);
+      if (!t || !t.artifact) {
+        return jsonError(404, "ARTIFACT_NOT_FOUND", `未找到任务产物: ${tid}`);
+      }
+      log(`GET /tasks/${tid}/artifact/download`);
+      return new Response(`# ${t.title}\n\n（Mock 产物下载内容）\n`, {
+        status: 200,
+        headers: {
+          "Content-Type": `${t.artifact.mimeType}; charset=utf-8`,
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(t.artifact.filename)}"`,
+        },
+      });
     }
 
     return jsonError(404, "ROUTE_NOT_FOUND", `未匹配接口: ${url.pathname}`);

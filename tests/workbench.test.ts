@@ -451,4 +451,184 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     ).json();
     expect(activeAfterCancel.activeRunId).toBeNull();
   });
+
+  it("M19: 支持 HitlPromptCard 已解决折叠态/修订上限防死锁/数值消毒与 ReportReaderDrawer 在线阅读与竞态丢弃", async () => {
+    const ReportReaderDrawer = (await import("../src/components/ReportReaderDrawer.vue")).default;
+
+    // 1. HitlPromptCard 已解决折叠态与展开禁用查看
+    const resolvedWrapper = mount(HitlPromptCard, {
+      props: {
+        resolved: true,
+        resolvedSummary: "已于 第 2 轮 确认执行",
+        request: {
+          requestId: "req_done_1",
+          kind: "form",
+          prompt: "确认导出配置",
+          options: [{ id: "confirm", label: "确认" }],
+          fields: [
+            { name: "locked_outline", label: "大纲", fieldType: "text", required: true },
+            { name: "limitRows", label: "行数", fieldType: "number", required: true },
+          ],
+          initialValues: { locked_outline: "1. A\n2. B", draftId: "injected_evil" },
+          metadata: { roundNum: 2, maxRevisions: 2, revisionsExhausted: true },
+        },
+      },
+    });
+    expect(resolvedWrapper.get('[data-testid="hitl-resolved-bar"]').text()).toContain("已于 第 2 轮 确认执行");
+    await resolvedWrapper.get('[data-testid="hitl-resolved-toggle"]').trigger("click");
+    const outlineInput = resolvedWrapper.get('[data-field-name="locked_outline"]');
+    expect(outlineInput.element.tagName.toLowerCase()).toBe("textarea");
+    expect((outlineInput.element as HTMLTextAreaElement).disabled).toBe(true);
+    // 缺失 initialValue 的 number 字段不再误填 0
+    expect((resolvedWrapper.get('[data-field-name="limitRows"]').element as HTMLInputElement).value).toBe("");
+
+    // 2. 非锁定态：必填 number 为空时拦截确认，填写后提交并剥离受保护键且 revisionsExhausted 不死锁
+    const activeWrapper = mount(HitlPromptCard, {
+      props: {
+        request: {
+          requestId: "req_form_m19",
+          kind: "form",
+          prompt: "填写数值后提交",
+          allowCustomInput: true,
+          options: [
+            { id: "confirm", label: "确认提交" },
+            { id: "revise", label: "修订" },
+            { id: "cancel", label: "取消" },
+          ],
+          fields: [
+            { name: "topic", label: "分析主题", fieldType: "text", required: true },
+            { name: "limitRows", label: "最大行数", fieldType: "number", required: true },
+          ],
+          initialValues: { topic: "华东经营复盘", roundNum: 99, draftId: "bad_draft" },
+          metadata: { roundNum: 2, maxRevisions: 2, revisionsExhausted: true },
+        },
+      },
+    });
+    expect(activeWrapper.get('[data-field-name="topic"]').element.tagName.toLowerCase()).toBe("textarea");
+    expect(activeWrapper.get('[data-testid="hitl-round-badge"]').text()).toContain("第 2 / 2 轮");
+    expect(activeWrapper.find('[data-testid="hitl-form-revise"]').exists()).toBe(false);
+
+    // 未填 limitRows 点击确认触发字段校验阻止提交
+    await activeWrapper.get('[data-testid="hitl-form"]').trigger("submit.prevent");
+    expect(activeWrapper.get('[data-field-error="limitRows"]').text()).toContain("请输入");
+    expect(activeWrapper.emitted("resolveForm")).toBeFalsy();
+
+    // 填写有效数值后提交：action 固定为 confirm 且 stripped 掉 roundNum/draftId
+    await activeWrapper.get('[data-field-name="limitRows"]').setValue("500");
+    await activeWrapper.get('[data-testid="hitl-form"]').trigger("submit.prevent");
+    const emittedForm = activeWrapper.emitted("resolveForm");
+    expect(emittedForm).toBeTruthy();
+    expect(emittedForm![0]![0]).toEqual({ topic: "华东经营复盘", limitRows: 500 });
+    expect(emittedForm![0]![1]).toBe("confirm");
+    expect(emittedForm![0]![2]).toBeUndefined();
+
+    // 3. ReportReaderDrawer：连续/分页切换、缩放防抖、慢响应竞态丢弃与 PDF 导出
+    const fetchUrls: string[] = [];
+    const slowGate: { release: (() => void) | null } = { release: null };
+    const raceFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      fetchUrls.push(url);
+      if (url.includes("/report/paged-preview")) {
+        return new Response(
+          JSON.stringify({
+            title: "竞态新响应",
+            pageCount: 2,
+            html: '<div class="reader-page">最新分页响应内容</div>',
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/report/preview")) {
+        await new Promise<void>((resolve) => {
+          slowGate.release = resolve;
+        });
+        return new Response(
+          JSON.stringify({
+            title: "过期慢响应",
+            html: "<article>过期慢响应不应覆盖分页</article>",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/report/pdf") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        return new Response("%PDF-1.4\n%%EOF\n", {
+          status: 200,
+          headers: { "Content-Type": "application/pdf" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const drawerWrapper = mount(ReportReaderDrawer, {
+      props: {
+        open: true,
+        debounceMs: 25,
+        fetchImpl: raceFetch,
+        task: {
+          taskUid: "tsk_race_1",
+          taskType: "deep_report",
+          title: "Q4 竞态测试报告",
+          status: "succeeded",
+          progressPct: 100,
+          conversationUid: "conv_1",
+          artifact: {
+            artifactUid: "art_1",
+            filename: "Q4竞态测试报告.md",
+            mimeType: "text/markdown",
+            sizeBytes: 1024,
+            storageKey: "deep_report/art_1/report.md",
+          },
+        },
+      },
+    });
+    await flushPromises();
+    // 连续预览仍在挂起，立即切换至分页预览（即时返回）
+    await drawerWrapper.get('[data-testid="reader-mode-paginated"]').trigger("click");
+    await flushPromises();
+    const iframeBefore = drawerWrapper.get('[data-testid="reader-iframe"]').attributes("srcdoc") ?? "";
+    expect(iframeBefore).toContain("最新分页响应内容");
+
+    // 此时释放早期较慢的连续预览响应，应被序列号守卫直接丢弃
+    slowGate.release?.();
+    await flushPromises();
+    const iframeAfter = drawerWrapper.get('[data-testid="reader-iframe"]').attributes("srcdoc") ?? "";
+    expect(iframeAfter).toContain("最新分页响应内容");
+    expect(iframeAfter).not.toContain("过期慢响应不应覆盖分页");
+
+    // 连续快速点击放大 2 次，防抖合并为仅发起 1 次 scale=1.20 请求
+    const countBeforeZoom = fetchUrls.length;
+    await drawerWrapper.get('[data-testid="reader-zoom-in"]').trigger("click");
+    await drawerWrapper.get('[data-testid="reader-zoom-in"]').trigger("click");
+    await new Promise((r) => setTimeout(r, 60));
+    await flushPromises();
+    expect(fetchUrls.length - countBeforeZoom).toBe(1);
+    expect(fetchUrls[fetchUrls.length - 1]).toContain("scale=1.20");
+
+    // 点击导出 PDF
+    await drawerWrapper.get('[data-testid="reader-export-pdf"]').trigger("click");
+    await flushPromises();
+    expect(drawerWrapper.get('[data-testid="reader-export-status"]').text()).toContain("已导出 PDF：Q4竞态测试报告.pdf");
+
+    // 4. 工作台 async_report 集成打开在线阅读器 + mockFetch download 端点验证
+    const wbWrapper = mount(AgentWorkbench);
+    await wbWrapper.get('[data-scenario-id="async_report"]').trigger("click");
+    await waitForSettled();
+    await wbWrapper.get('[data-testid="open-reader-btn"]').trigger("click");
+    await waitForSettled();
+    const wbDrawer = wbWrapper.get('[data-testid="report-reader-drawer"]');
+    expect(wbDrawer.get('[data-testid="reader-iframe"]').attributes("srcdoc")).toContain("连续预览模式");
+
+    const dlFetch = createMockAgentFetch();
+    const createRunResp = await dlFetch("http://mock.local/runs/stream", {
+      method: "POST",
+      body: JSON.stringify({ conversationUid: "conv_dl", message: "生成报告" }),
+    });
+    await createRunResp.text();
+    const listedTasks = (await (await dlFetch("http://mock.local/tasks?conversationUid=conv_dl")).json()) as Array<{
+      taskUid: string;
+    }>;
+    const dlResp = await dlFetch(`http://mock.local/tasks/${listedTasks[0]!.taskUid}/artifact/download`);
+    expect(dlResp.status).toBe(200);
+    expect(await dlResp.text()).toContain("Mock 产物下载内容");
+  });
 });
