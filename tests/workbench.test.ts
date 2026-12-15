@@ -283,6 +283,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       let afterSeq = 0;
       let sawDone = false;
       let phaseChangedCount = 0;
+      let sawSubagentEndFourFields = false;
       const seenSeqs: number[] = [];
 
       while (!sawDone) {
@@ -311,6 +312,15 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
             const toPhase = String(payload.toPhase);
             expect(isAllowedTransition(fromPhase, toPhase)).toBe(true);
           }
+          if (eventName === "subagent_step" && sc.id === "tools_subagent_chart") {
+            expect(payload.stepIndex).toBe(0);
+            expect(payload.phase).toBe("executing");
+            expect(payload.category).toBe("metrics");
+            if (payload.status === "ok") {
+              expect(payload.resultSummary).toEqual({ lines: 3, totalWan: 1240 });
+              sawSubagentEndFourFields = true;
+            }
+          }
           if (eventName === "done") {
             sawDone = true;
           }
@@ -319,6 +329,9 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       expect(sawDone).toBe(true);
       expect(phaseChangedCount).toBeGreaterThan(0);
       expect(seenSeqs.length).toBeGreaterThan(0);
+      if (sc.id === "tools_subagent_chart") {
+        expect(sawSubagentEndFourFields).toBe(true);
+      }
 
       if (sc.id === "lt_resilience_synthesis") {
         const turnsRes = await scenarioFetch("http://mock.local/audits/turns");

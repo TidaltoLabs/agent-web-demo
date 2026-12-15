@@ -2,6 +2,13 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.8] - 2026-12-15
+
+### Added & Changed
+- **M23 · 全 8 仓锁步 `v1.0.0-beta.8` 对齐与 Depth=0/1 子代理步骤 4 字段演示**：
+  - `mockFetch.ts`：为 `tools_subagent_chart` 剧本中的 `subagent_step` 演示帧补齐 `stepIndex`、`phase`、`category`、`resultSummary` 4 字段（覆盖 Depth=0/1 同构校验），并将 `/capabilities` 能力版本升级至 `1.0.0b8`；
+  - 验证零 `mermaid` / `@mermaid-js/layout-elk` 可选 peer 环境下消费 `@tidaltolabs/markdown-mermaid@0.1.1` 与 `agent-{protocol,client,state}@1.0.0-beta.8` 的 `vue-tsc` + `vitest` + `vite build` 全量打包通过。
+
 ## [1.0.0-beta.7] - 2026-12-14
 
 ### Added & Changed
