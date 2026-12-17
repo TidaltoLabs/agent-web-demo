@@ -6,10 +6,13 @@ import type {
 } from "@tidaltolabs/agent-state";
 import { validateMermaidSource } from "@tidaltolabs/markdown-mermaid";
 import {
+  parseInlineTokens,
   parseRichStreamSegments,
+  type InlineToken,
   type RichStreamSegment,
+  type TableStreamSegment,
 } from "@tidaltolabs/markdown-stream";
-import { exportTableData } from "@tidaltolabs/table-export";
+import { exportTableData, exportTableSegment } from "@tidaltolabs/table-export";
 import { computed } from "vue";
 
 const props = withDefaults(
@@ -75,6 +78,17 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
     headers: tbl.columns,
     rows: rowsAsArrays,
   });
+}
+
+function handleExportStreamTable(seg: TableStreamSegment, format: "csv" | "xlsx"): void {
+  exportTableSegment(
+    { headers: seg.headers, rows: seg.rows },
+    { format, filename: "stream-table", sheetName: "数据明细", download: true },
+  );
+}
+
+function renderInlineTokens(source: string): InlineToken[] {
+  return parseInlineTokens(source);
 }
 </script>
 
@@ -142,8 +156,27 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
         <pre class="chart-option">{{ seg.code }}</pre>
       </div>
 
-      <div v-else-if="seg.type === 'table'" class="md-block">
-        <pre class="md-text">{{ seg.raw }}</pre>
+      <div v-else-if="seg.type === 'table'" class="evidence-table">
+        <div class="tbl-actions" style="margin-bottom: 6px; justify-content: flex-end">
+          <button type="button" class="exp-btn" @click="handleExportStreamTable(seg, 'csv')">
+            导出 CSV
+          </button>
+          <button type="button" class="exp-btn" @click="handleExportStreamTable(seg, 'xlsx')">
+            导出 XLSX
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th v-for="(header, hIdx) in seg.headers" :key="hIdx">{{ header }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, rIdx) in seg.rows" :key="rIdx">
+              <td v-for="(cell, cIdx) in row" :key="cIdx">{{ cell }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div v-else-if="seg.type === 'custom_fence'" class="md-block">
@@ -151,7 +184,16 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
       </div>
 
       <div v-else-if="seg.type === 'markdown'" class="md-block">
-        <div class="md-text">{{ seg.renderSource }}</div>
+        <div class="md-text">
+          <template v-for="(tok, tIdx) in renderInlineTokens(seg.renderSource)" :key="tIdx">
+            <strong v-if="tok.type === 'bold'">{{ tok.text }}</strong>
+            <em v-else-if="tok.type === 'italic'">{{ tok.text }}</em>
+            <code v-else-if="tok.type === 'code'">{{ tok.text }}</code>
+            <del v-else-if="tok.type === 'strike'">{{ tok.text }}</del>
+            <a v-else-if="tok.type === 'link' && tok.href" :href="tok.href" target="_blank" rel="noopener">{{ tok.text }}</a>
+            <template v-else>{{ tok.text }}</template>
+          </template>
+        </div>
       </div>
     </template>
 

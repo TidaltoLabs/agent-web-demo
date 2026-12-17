@@ -2,6 +2,14 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.9] - 2026-12-17
+
+### Added & Changed
+- **M27 · 全生态 `v1.0.0-beta.9` 锁步对齐与 `markdown-kit@0.7.0` 特性消费**：
+  - 将 `@tidaltolabs/agent-{client,protocol,state}` 升级至 `^1.0.0-beta.9`，将 `@tidaltolabs/markdown-{mermaid,stream}` 与 `@tidaltolabs/table-export` 升级至 `^0.7.0`；
+  - `StreamingMarkdownView.vue` 接入 `@tidaltolabs/markdown-stream@0.7.0` `parseInlineTokens` 与 `@tidaltolabs/table-export@0.7.0` `exportTableSegment`，支持流式正文表格分段直出与安全行内 Token 渲染；
+  - `mockFetch.ts` 将 `/capabilities` 能力版本升级至 `1.0.0b9`。
+
 ## [1.0.0-beta.8] - 2026-12-15
 
 ### Added & Changed

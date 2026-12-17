@@ -9,23 +9,23 @@ importers:
   .:
     dependencies:
       '@tidaltolabs/agent-client':
-        specifier: ^1.0.0-beta.8
-        version: 1.0.0-beta.8
+        specifier: ^1.0.0-beta.9
+        version: 1.0.0-beta.9
       '@tidaltolabs/agent-protocol':
-        specifier: ^1.0.0-beta.8
-        version: 1.0.0-beta.8
+        specifier: ^1.0.0-beta.9
+        version: 1.0.0-beta.9
       '@tidaltolabs/agent-state':
-        specifier: ^1.0.0-beta.8
-        version: 1.0.0-beta.8
+        specifier: ^1.0.0-beta.9
+        version: 1.0.0-beta.9
       '@tidaltolabs/markdown-mermaid':
-        specifier: ^0.1.1
-        version: 0.1.1
+        specifier: ^0.7.0
+        version: 0.7.0
       '@tidaltolabs/markdown-stream':
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.7.0
+        version: 0.7.0
       '@tidaltolabs/table-export':
-        specifier: ^0.1.0
-        version: 0.1.0
+        specifier: ^0.7.0
+        version: 0.7.0
       vue:
         specifier: ^3.5.13
         version: 3.5.47(typescript@5.9.3)
@@ -190,20 +190,20 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tidaltolabs/agent-client@1.0.0-beta.8':
-    resolution: {integrity: sha512-bfqMOadkofjLQ95+E3A5OCh4pimQLXEqfiKTvZdZSZ0apE9Of2uIcVDPkBPxrM38XovUTwPtyCjFLG5IzFH4IQ==}
+  '@tidaltolabs/agent-client@1.0.0-beta.9':
+    resolution: {integrity: sha512-QpRA5sYCIVon0RziAa6GnUYfBjmBq75PhghzwoKRI9hbYFnyfw/BiQwmhQrnVrvbRwkwNL3dNlj4AFK+Y+07pA==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-protocol@1.0.0-beta.8':
-    resolution: {integrity: sha512-ilhQaIdTfogO5Y6gKKsgJ551dz22J+5QKbKYeedBH9qhKXqdLXleegxf4bCXI/3ZXi8IhXp8vcEJ9mHNq88HUw==}
+  '@tidaltolabs/agent-protocol@1.0.0-beta.9':
+    resolution: {integrity: sha512-wKMtY1D/IVgul1WFepJsivcA9j98Jji68ZpFM47dCSVX2sszchINQ+03ChYoEvGdkcpRFbZwLYCsaROIzIx+qQ==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-state@1.0.0-beta.8':
-    resolution: {integrity: sha512-y3zaCSlFfjxgzXVDpm10U+VSB60TgkdXeXbo6ca93BaU6TbSsl+N57knE5ihtspUuTHfSLkuqj2+itL8FyTDHQ==}
+  '@tidaltolabs/agent-state@1.0.0-beta.9':
+    resolution: {integrity: sha512-N5PQBWJCoKm+z3Tpme3fy3/s5NOh1xt+l2vPgM8UkF42oiowcMBbWLtflN3u7F0rubjSEMMAyamGxeaqaXr0uQ==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/markdown-mermaid@0.1.1':
-    resolution: {integrity: sha512-W5xr/F3PjOFkwlC4QXsD31QvwITOojBay1wNuaeocS4iYwpEODz7tgcROuvOIMUxSvlJPrnsjZCCFUjqsMCAVQ==}
+  '@tidaltolabs/markdown-mermaid@0.7.0':
+    resolution: {integrity: sha512-t/0vb9LPI1OPxk3esRwZynrlH8TGnLGADL3UoamhTixYVMxU8xx+EZaSm/1PCHRjfcdYDQGz4hu4cOBtOnQ8+g==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@mermaid-js/layout-elk': '>=0.1.0'
@@ -214,12 +214,12 @@ packages:
       mermaid:
         optional: true
 
-  '@tidaltolabs/markdown-stream@0.2.0':
-    resolution: {integrity: sha512-jlEhUXyp0rfRNxAcH4q0VRjTGN4rKFF26Tg4dd7/+0hqWcP+Z53qbG/BmgPSHABy//zdCEgVne2Ypq8igO12Og==}
+  '@tidaltolabs/markdown-stream@0.7.0':
+    resolution: {integrity: sha512-q83PQoZqkURRkw/eWwiOIXhumtkGExBmXRSL7MbETqdLH0mY9wskzx2+MbIKRNr1I2rQAt4zYCmVvE549i6MLw==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/table-export@0.1.0':
-    resolution: {integrity: sha512-eK/L/ReIR86SF8I67wqmy3uj6ht2Zy0El4b9GDHyMgqOlR+zXZZz6AQ+Rhm82tEyK3ljTB7V7Gd8VuMOra1z7w==}
+  '@tidaltolabs/table-export@0.7.0':
+    resolution: {integrity: sha512-jeRsvl7zrkuy2YTaVr+axJ5hukag2IXUod+pEpTxytdWvNtx/DlbQbnwCxbqb5IRDAhgUspA8zxKMbreGudpwQ==}
     engines: {node: '>=22'}
 
   '@types/chai@5.2.3':
@@ -833,22 +833,22 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tidaltolabs/agent-client@1.0.0-beta.8':
+  '@tidaltolabs/agent-client@1.0.0-beta.9':
     dependencies:
-      '@tidaltolabs/agent-protocol': 1.0.0-beta.8
+      '@tidaltolabs/agent-protocol': 1.0.0-beta.9
 
-  '@tidaltolabs/agent-protocol@1.0.0-beta.8': {}
+  '@tidaltolabs/agent-protocol@1.0.0-beta.9': {}
 
-  '@tidaltolabs/agent-state@1.0.0-beta.8':
+  '@tidaltolabs/agent-state@1.0.0-beta.9':
     dependencies:
-      '@tidaltolabs/agent-client': 1.0.0-beta.8
-      '@tidaltolabs/agent-protocol': 1.0.0-beta.8
+      '@tidaltolabs/agent-client': 1.0.0-beta.9
+      '@tidaltolabs/agent-protocol': 1.0.0-beta.9
 
-  '@tidaltolabs/markdown-mermaid@0.1.1': {}
+  '@tidaltolabs/markdown-mermaid@0.7.0': {}
 
-  '@tidaltolabs/markdown-stream@0.2.0': {}
+  '@tidaltolabs/markdown-stream@0.7.0': {}
 
-  '@tidaltolabs/table-export@0.1.0': {}
+  '@tidaltolabs/table-export@0.7.0': {}
 
   '@types/chai@5.2.3':
     dependencies:

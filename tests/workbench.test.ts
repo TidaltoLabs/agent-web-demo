@@ -180,7 +180,8 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(wrapper.text()).toContain("已完成告警策略保存");
     expect(wrapper.text()).toContain("email");
     expect(wrapper.text()).toContain("120");
-    expect(wrapper.text()).toContain("Warning 通知：**开启**");
+    expect(wrapper.text()).toContain("Warning 通知：开启");
+    expect(wrapper.html()).toMatch(/<strong\b[^>]*>开启<\/strong>/u);
 
     // 再次打开表单并点击「取消」，验证安全中止
     await wrapper.get('[data-scenario-id="hitl_form"]').trigger("click");
