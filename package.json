@@ -1,6 +1,6 @@
 {
   "name": "tidaltolabs-agent-web-demo",
-  "version": "1.0.0-beta.12",
+  "version": "1.0.0-rc.1",
   "description": "TidaltoLabs Agent Kit Vue 3 参考交互样板工程（SSE 断点续流、事件卡片折叠、HITL 审批与异步任务看板，不发包）",
   "private": true,
   "license": "Apache-2.0",
@@ -19,12 +19,12 @@
     "check": "pnpm run typecheck && pnpm run test && pnpm run build"
   },
   "dependencies": {
-    "@tidaltolabs/agent-client": "^1.0.0-beta.12",
-    "@tidaltolabs/agent-protocol": "^1.0.0-beta.12",
-    "@tidaltolabs/agent-state": "^1.0.0-beta.12",
-    "@tidaltolabs/markdown-mermaid": "^0.7.3",
-    "@tidaltolabs/markdown-stream": "^0.7.3",
-    "@tidaltolabs/table-export": "^0.7.3",
+    "@tidaltolabs/agent-client": "^1.0.0-rc.1",
+    "@tidaltolabs/agent-protocol": "^1.0.0-rc.1",
+    "@tidaltolabs/agent-state": "^1.0.0-rc.1",
+    "@tidaltolabs/markdown-mermaid": "^0.7.4",
+    "@tidaltolabs/markdown-stream": "^0.7.4",
+    "@tidaltolabs/table-export": "^0.7.4",
     "vue": "^3.5.13"
   },
   "devDependencies": {
