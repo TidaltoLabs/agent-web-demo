@@ -2,6 +2,13 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-beta.12] - 2026-12-18
+
+### Added & Changed
+- **全生态 `v1.0.0-beta.12` 锁步对齐与 `markdown-kit@0.7.3` 依赖升级**：
+  - 将 `@tidaltolabs/agent-{client,protocol,state}` 升级至 `^1.0.0-beta.12`，将 `@tidaltolabs/markdown-{mermaid,stream}` 与 `@tidaltolabs/table-export` 升级至 `^0.7.3`；
+  - `mockFetch.ts` `/capabilities` 能力版本升级至 `1.0.0b12`。
+
 ## [1.0.0-beta.11] - 2026-12-17
 
 ### Added & Changed
