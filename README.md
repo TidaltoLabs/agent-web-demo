@@ -1,12 +1,12 @@
 # TidaltoLabs Agent Web Demo (`agent-web-demo`)
 
-> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用少量框架适配代码接通 `@tidaltolabs/agent-client@^1.0.0-beta.8`、`@tidaltolabs/agent-state@^1.0.0-beta.8`、`@tidaltolabs/agent-protocol@^1.0.0-beta.8` 与 `markdown-kit`（`@tidaltolabs/markdown-stream`、`@tidaltolabs/markdown-mermaid@^0.1.1`、`@tidaltolabs/table-export`）。React / Svelte / Solid 项目可直接照此模式封装 Hooks/Stores。
+> Vue 3 + Vite + TypeScript 交互参考样板工程（`private: true`，不发布包），演示如何仅用少量框架适配代码接通 `@tidaltolabs/agent-client@^1.0.0`、`@tidaltolabs/agent-state@^1.0.0`、`@tidaltolabs/agent-protocol@^1.0.0` 与 `markdown-kit`（`@tidaltolabs/markdown-stream@^0.8.1`、`@tidaltolabs/markdown-mermaid@^0.8.1`、`@tidaltolabs/table-export@^0.8.1`）。React / Svelte / Solid 项目可直接照此模式封装 Hooks/Stores。
 
 ---
 
-## 版本基线与 `v1.0.0-beta.8` 对齐
+## 版本基线与 `v1.0.0` GA 对齐
 
-- **当前依赖基线**：本工程依赖 `@tidaltolabs/agent-{protocol,client,state}@^1.0.0-beta.8` 预发布线，与 Python 侧 `tidaltolabs-agent-runtime==1.0.0b8`（SSE v1 19 类事件 + 12 态 `TurnPhase` 状态机）同源对齐；同时采用 `@tidaltolabs/markdown-mermaid@^0.1.1` 修复后的 Vite 生产分包加载方式。
+- **当前依赖基线**：本工程依赖 `@tidaltolabs/agent-{protocol,client,state}@^1.0.0` 正式版，与 Python 侧 `tidaltolabs-agent-runtime==1.0.0`（SSE v1 19 类事件 + 12 态 `TurnPhase` 状态机）同源对齐；协同依赖 `markdown-kit@^0.8.1`。
 - **核心能力示范**：全面集成第 19 类 `phase_changed` 实时跃迁遥测、`TurnPhase` 12 态轨迹与过渡卡片、`getVisibleSteps()` 内部元步骤过滤视图、`ConversationSessionController` 会话级断点续流，以及自定义扩展锚点 `[[chart:<id>]]`、`[[artifact:<type>:<id>]]` 与表格导出。
 
 ---

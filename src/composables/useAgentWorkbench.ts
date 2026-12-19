@@ -27,7 +27,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
 
 /**
- * Vue 3 组合式工作台适配器（接入 v1.0.0-beta.6 无头编排范式）：
+ * Vue 3 组合式工作台适配器（接入 v1.0.0 无头编排范式）：
  * 复用单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` RAF 合帧）、
  * `createInitialTurnState()`、`dehydrateTurnState()`、`getTurnPhaseCategory()` 与 `getVisibleSteps()` 过滤，同步侧边任务看板与 12 态 LT 状态机遥测。
  */
