@@ -2,7 +2,7 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
-## [Unreleased]
+## [1.1.0-rc.1] - 2026-12-19
 
 ### 破坏性变更
 - `ReportReaderDrawer.vue` Props 由 `fetchImpl`/`baseUrl` 变更为必填 `client: AgentClient`，统一复用 `requestJson` / `requestBlob` 与 401 单飞刷新，彻底消除组件内裸 `fetch` 调用。
