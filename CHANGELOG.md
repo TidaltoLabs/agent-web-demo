@@ -2,6 +2,10 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0] - 2026-12-19
+
+- **正式版 GA 发布**：对齐 `@tidaltolabs/agent-*` `^1.0.0` 与全部 `markdown-kit` 依赖 `^0.8.1`，`mockFetch.ts` 示例插件版本升级为 `1.0.0`。
+
 ## [1.0.0-rc.3] - 2026-12-19
 
 - 对齐 `@tidaltolabs/agent-*` `^1.0.0-rc.3` 与 `@tidaltolabs/markdown-*` `^0.8.1`；全 8 仓锁步对齐 `v1.0.0-rc.3`。

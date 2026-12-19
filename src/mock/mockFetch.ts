@@ -1235,9 +1235,9 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
       return Response.json({
         modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
         capabilities: [
-          { name: "report", version: "1.0.0rc3" },
-          { name: "excel", version: "1.0.0rc3" },
-          { name: "pdf", version: "1.0.0rc3" },
+          { name: "report", version: "1.0.0" },
+          { name: "excel", version: "1.0.0" },
+          { name: "pdf", version: "1.0.0" },
         ],
         features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
       });

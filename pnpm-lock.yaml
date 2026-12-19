@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@tidaltolabs/agent-client':
-        specifier: ^1.0.0-rc.3
-        version: 1.0.0-rc.3
+        specifier: ^1.0.0
+        version: 1.0.0
       '@tidaltolabs/agent-protocol':
-        specifier: ^1.0.0-rc.3
-        version: 1.0.0-rc.3
+        specifier: ^1.0.0
+        version: 1.0.0
       '@tidaltolabs/agent-state':
-        specifier: ^1.0.0-rc.3
-        version: 1.0.0-rc.3
+        specifier: ^1.0.0
+        version: 1.0.0
       '@tidaltolabs/markdown-mermaid':
         specifier: ^0.8.1
         version: 0.8.1
@@ -190,16 +190,16 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tidaltolabs/agent-client@1.0.0-rc.3':
-    resolution: {integrity: sha512-d/V9sCrhIiXPr35weimTWOqkfL7kkj2ky9RdJVh79OeOxnhevJSsJnGpPaZFj7CcNw3tvDYRTbwvRzHlQhmszA==}
+  '@tidaltolabs/agent-client@1.0.0':
+    resolution: {integrity: sha512-wwTYERwrrVDGj90Xeu0XhdckKxh8IqLDRUVEYC43LksgxCisKsUA263Rn9hqhTlEkKqGUWMqL5lSDWdiwRiGBA==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-protocol@1.0.0-rc.3':
-    resolution: {integrity: sha512-khl7SGuCtkyPFFIKdSCngDwfOeI4B+Vrn0RqUwfzMzlyufPVqgo/RIG6bz+gIrAZg2i+qvOz4eU0JkI4tnfpWg==}
+  '@tidaltolabs/agent-protocol@1.0.0':
+    resolution: {integrity: sha512-83+OjcvAHxGY6XAwL1jyHTYV70ARkdfal7Cz07guG+Js5MeqtcC6amZ4nXol5hGKqAucctd0Wn5aOwvAtn1hxg==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-state@1.0.0-rc.3':
-    resolution: {integrity: sha512-3rVbV53qn+LJKrxHhZas78hVWePJxsNTByUxWcoMlHRFWaEh06POOvQEgvb3Yerd+oTm8uq7fgzhUxDhEYmGjw==}
+  '@tidaltolabs/agent-state@1.0.0':
+    resolution: {integrity: sha512-6vFPgxm6jG4xDiswqh4v2rPcOZQxmG3sFMchL2lmM90Fui+uqyjLnbbIQD35/FBz7iCc/Ssn31vku6BvVMwzqQ==}
     engines: {node: '>=22'}
 
   '@tidaltolabs/markdown-mermaid@0.8.1':
@@ -833,16 +833,16 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tidaltolabs/agent-client@1.0.0-rc.3':
+  '@tidaltolabs/agent-client@1.0.0':
     dependencies:
-      '@tidaltolabs/agent-protocol': 1.0.0-rc.3
+      '@tidaltolabs/agent-protocol': 1.0.0
 
-  '@tidaltolabs/agent-protocol@1.0.0-rc.3': {}
+  '@tidaltolabs/agent-protocol@1.0.0': {}
 
-  '@tidaltolabs/agent-state@1.0.0-rc.3':
+  '@tidaltolabs/agent-state@1.0.0':
     dependencies:
-      '@tidaltolabs/agent-client': 1.0.0-rc.3
-      '@tidaltolabs/agent-protocol': 1.0.0-rc.3
+      '@tidaltolabs/agent-client': 1.0.0
+      '@tidaltolabs/agent-protocol': 1.0.0
 
   '@tidaltolabs/markdown-mermaid@0.8.1': {}
 
