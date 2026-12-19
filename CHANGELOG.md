@@ -2,6 +2,10 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.0.0-rc.3] - 2026-12-19
+
+- 对齐 `@tidaltolabs/agent-*` `^1.0.0-rc.3` 与 `@tidaltolabs/markdown-*` `^0.8.1`；全 8 仓锁步对齐 `v1.0.0-rc.3`。
+
 ## [1.0.0-rc.2] - 2026-12-19
 
 - 锁步升级至 `@tidaltolabs/agent-*@^1.0.0-rc.2` 与 `markdown-kit@^0.8.0` 基线。
