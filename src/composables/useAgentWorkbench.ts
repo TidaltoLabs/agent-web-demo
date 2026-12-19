@@ -3,7 +3,7 @@ import type { AsyncTaskRecord, HitlAction, HitlResolution, ToolAuditRecord, Turn
 import { ConversationSessionController, TaskBoardController, getTurnPhaseCategory, getVisibleSteps, type ConversationSessionState, type TaskBoardState } from "@tidaltolabs/agent-state";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
-import { triggerBlobDownload } from "../utils/blobDownload.js";
+import { getArtifactDownloadPath, triggerBlobDownload } from "../utils/blobDownload.js";
 
 /** `useAgentWorkbench` 的可选运行时配置（支持测试或真实宿主注入鉴权与自定义 fetch）。 */
 export interface UseAgentWorkbenchOptions {
@@ -152,7 +152,8 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
     }, undefined);
   };
   const submitHitlForm = async (values: Record<string, unknown>, action: HitlAction = "confirm", customInput?: string) => {
-    const res = sessionInstance.turnController.buildFormHitlResolution(values, action === "cancel" ? undefined : [action], action !== "cancel", { action, customInput });
+    // 与 M35b 及后端 FastAPI schemas.py 100% 对齐：仅 confirm 传 approved=true，revise/cancel 必须传 false
+    const res = sessionInstance.turnController.buildFormHitlResolution(values, action === "cancel" ? undefined : [action], action === "confirm", { action, customInput });
     if (!res) return;
     const label = action === "cancel" ? "取消表单操作" : action === "revise" ? `调整方案: ${customInput || "表单修订"}` : "提交结构化表单配置";
     await sendMessage(label, res);
@@ -176,7 +177,7 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   const cancelTask = (taskUid: string) => runGuarded("取消任务", () => taskBoardController.cancelTask(clientRef.value, taskUid), false);
   const downloadArtifact = (task: AsyncTaskRecord) =>
     runGuarded("下载产物", async () => {
-      const blob = await clientRef.value.requestBlob(`/tasks/${encodeURIComponent(task.taskUid)}/artifact/download`);
+      const blob = await clientRef.value.requestBlob(getArtifactDownloadPath(task));
       triggerBlobDownload(blob, task.artifact?.filename || `${task.title || task.taskUid}.bin`);
     }, undefined);
   const openReportReader = (task: AsyncTaskRecord) => { activeReaderTask.value = task; };

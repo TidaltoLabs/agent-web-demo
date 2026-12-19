@@ -164,7 +164,8 @@ function handleOptionClick(optionId: string): void {
   const resolvedAction: HitlAction = metaAction ?? (wantsRevise ? "revise" : "confirm");
   const safeCustom =
     resolvedAction === "confirm" && revMeta.value.revisionsExhausted ? undefined : trimmed || undefined;
-  emit("resolve", optionId, true, resolvedAction, safeCustom);
+  // 与后端 schemas.py 对齐：仅 confirm 动作传 approved=true，revise/cancel 一律传 false
+  emit("resolve", optionId, resolvedAction === "confirm", resolvedAction, safeCustom);
 }
 
 function toggleOptionMultiSelect(optionId: string, checked: boolean): void {
@@ -185,14 +186,16 @@ function submitOptionMultiSelect(): void {
   if (ids.length === 0 && !trimmed) return;
   const act: HitlAction = trimmed && !revMeta.value.revisionsExhausted ? "revise" : "confirm";
   const safeCustom = act === "confirm" && revMeta.value.revisionsExhausted ? undefined : trimmed || undefined;
-  emit("resolveMulti", ids, true, act, safeCustom);
+  // 与后端 schemas.py 对齐：仅 confirm 动作传 approved=true，revise 一律传 false
+  emit("resolveMulti", ids, act === "confirm", act, safeCustom);
 }
 
 function submitCustomOption(): void {
   if (isLocked.value || !showCustomInput.value) return;
   const trimmed = customInput.value.trim();
   if (!trimmed) return;
-  emit("resolve", "custom", true, "revise", trimmed);
+  // 与后端 schemas.py 对齐：自定义修订意见动作 revise 必须传 approved=false
+  emit("resolve", "custom", false, "revise", trimmed);
 }
 </script>
 

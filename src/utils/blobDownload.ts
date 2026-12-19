@@ -1,3 +1,14 @@
+/** 解析任务产物下载路由：优先使用真 FastAPI 标准 `/artifacts/{artifactUid}`，缺失时回退任务维度路由。 */
+export function getArtifactDownloadPath(task: {
+  taskUid: string;
+  artifact?: { artifactUid?: string | null } | null;
+}): string {
+  if (task.artifact?.artifactUid) {
+    return `/artifacts/${encodeURIComponent(task.artifact.artifactUid)}`;
+  }
+  return `/tasks/${encodeURIComponent(task.taskUid)}/artifact/download`;
+}
+
 /** 清洗下载文件名：剥离控制字符与路径分隔符，屏蔽 `.` / `..` 特殊名。 */
 function sanitizeDownloadFilename(filename: string): string {
   const cleaned = filename

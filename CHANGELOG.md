@@ -24,9 +24,13 @@
 - `AgentWorkbench.vue` 接入 `conversation-thread` 多轮对话流（末条活跃轮按 `runId` 去重）、全局 `workbench-error-banner` 与会话删除按钮。
 
 ### Security
-- `ReportReaderDrawer.vue` 弃用旧版正则清洗，接入 `sanitizeHtmlDocument` / `sanitizeCssText` 并保留 `<iframe sandbox="">` 双重防御。
+- `ReportReaderDrawer.vue` 注入极简严格 CSP `<meta>`（`SANDBOX_CSP_META`）并保留 `<iframe sandbox="">` 双重隔离；`htmlSanitizer.ts` 瘦身移除 577 行手写 CSS 词法器与零调用 `sanitizeHtmlFragment`，保留 `escapeHtml`、`sanitizeSafeUrl` 与基础 `<script>` / `</style>` / 内联 `on*` 剥离。
 - `StreamingMarkdownView.vue` 行内超链接增加 `sanitizeSafeUrl` 协议复核并补齐 `rel="noopener noreferrer"`。
-- `htmlSanitizer.ts` 整树丢弃 `script`/`style`/`iframe`/`svg`/`math` 等高危标签与畸形标签名，剥离实体混淆与控制字符伪协议 URL，显式拒绝 `data:image/svg+xml`。
+
+### Fixed (M36c)
+- **闭合 `P0-B`**：`useAgentWorkbench.ts` `submitHitlForm` 与 `HitlPromptCard.vue` 全部 HITL 动作统一对齐后端 `schemas.py` 与 `M35b`，仅 `action === "confirm"` 传 `approved = true`，`revise` / `cancel` 一律传 `false`；修复 `mockFetch.ts` `hitl_approval` 分支误将 `revise` + `approved: false` 判为取消的问题。
+- **闭合 `P0-F`**：新增 `getArtifactDownloadPath` 优先走真 FastAPI 标准路由 `GET /artifacts/{artifactUid}`（缺失时回退 `/tasks/{taskUid}/artifact/download`）；`ReportReaderDrawer.vue` 在报告预览/分页预览/PDF 导出返 404 时优雅降级为拉取 `/artifacts/{artifactUid}` 原文安全预览并提示；`mockFetch.ts` 补齐 `GET /artifacts/{artifactUid}` 标准路由。
+- **适配 `M35b` 协议/状态升级**：`AuditObserverPanel.vue` 与 `StreamingMarkdownView.vue` 适配 `readonly` / `readonly T[]` 并支持展示 `DoneUsage.reasoningTokens`；图表渲染兼容 Mermaid `diagramCode` 与 `option.code`，并保留 `echartsTheme` / `theme` 不被丢弃。
 
 ## [1.0.0] - 2026-12-19
 

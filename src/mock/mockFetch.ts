@@ -522,7 +522,7 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
           formatSseFrame("done", { seq: 9, finishReason: "stop", usage: { promptTokens: 24, completionTokens: 16 } }),
         ];
       }
-      if (action === "revise" || customNote) {
+      if (action === "revise" || (!hitlResolution.action && customNote)) {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
           formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_revise" }),
@@ -700,7 +700,7 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
     if (scenario === "hitl_approval" && hitlResolution) {
       const action = hitlResolution.action ?? (hitlResolution.approved === false ? "cancel" : "confirm");
       const customNote = (hitlResolution.customInput ?? "").trim();
-      if (action === "cancel" || hitlResolution.approved === false) {
+      if (action === "cancel") {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
           formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_cancel" }),
@@ -716,7 +716,7 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
           formatSseFrame("done", { seq: 9, finishReason: "stop", usage: { promptTokens: 28, completionTokens: 18 } }),
         ];
       }
-      if (action === "revise" || customNote) {
+      if (action === "revise" || (!hitlResolution.action && customNote)) {
         return [
           formatSseFrame("run_started", { seq: 1, runId, conversationUid, mode: "assistant" }),
           formatSseFrame("phase_changed", { seq: 2, fromPhase: "ingress", toPhase: "route", step: 0, reason: "hitl_revise" }),
@@ -1464,6 +1464,23 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `attachment; filename="${encodeURIComponent(t.title)}.pdf"`,
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+    const artifactByUidMatch = /^\/artifacts\/([^/]+)$/.exec(url.pathname);
+    if (artifactByUidMatch && method === "GET") {
+      const aid = decodeURIComponent(artifactByUidMatch[1]!);
+      const t = Array.from(tasks.values()).find((item) => item.artifact?.artifactUid === aid);
+      if (!t || !t.artifact) {
+        return jsonError(404, "ARTIFACT_NOT_FOUND", `未找到产物: ${aid}`);
+      }
+      log(`GET /artifacts/${aid}`);
+      return new Response(`# ${t.title}\n\n（Mock 标准产物内容 · ${aid}）\n`, {
+        status: 200,
+        headers: {
+          "Content-Type": `${t.artifact.mimeType}; charset=utf-8`,
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(t.artifact.filename)}"`,
           "X-Content-Type-Options": "nosniff",
         },
       });

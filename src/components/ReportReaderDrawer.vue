@@ -2,8 +2,8 @@
 import { AgentClientError, type AgentClient } from "@tidaltolabs/agent-client";
 import type { AsyncTaskRecord } from "@tidaltolabs/agent-protocol";
 import { computed, onUnmounted, ref, watch } from "vue";
-import { triggerBlobDownload } from "../utils/blobDownload.js";
-import { escapeHtml, sanitizeHtmlDocument } from "../utils/htmlSanitizer.js";
+import { getArtifactDownloadPath, triggerBlobDownload } from "../utils/blobDownload.js";
+import { SANDBOX_CSP_META, escapeHtml, sanitizeHtmlDocument } from "../utils/htmlSanitizer.js";
 
 export type ReaderPreviewMode = "continuous" | "paginated";
 
@@ -41,6 +41,7 @@ const loading = ref<boolean>(false);
 const exporting = ref<boolean>(false);
 const downloadingSource = ref<boolean>(false);
 const errorMessage = ref<string | null>(null);
+const fallbackNotice = ref<string>("");
 const exportStatus = ref<string>("");
 const pageCount = ref<number>(1);
 const rawPreviewHtml = ref<string>("");
@@ -74,6 +75,7 @@ function buildSafeSrcdoc(bodyHtml: string, currentMode: ReaderPreviewMode, zoom:
 
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
+    SANDBOX_CSP_META,
     `<title>${safeTitle}</title>`,
     "<style>html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;line-height:1.65;}",
     `.reader-stage{transform-origin:top center;transform:scale(${safeScale});}`,
@@ -130,7 +132,9 @@ async function loadPreview(): Promise<void> {
 
   loading.value = true;
   errorMessage.value = null;
+  fallbackNotice.value = "";
 
+  const targetTask = props.task;
   const encodedUid = encodeURIComponent(targetTaskUid);
   const endpoint =
     targetMode === "paginated"
@@ -149,12 +153,44 @@ async function loadPreview(): Promise<void> {
     const htmlContent =
       typeof payload.html === "string" && payload.html.trim()
         ? payload.html
-        : `<article><h2>${escapeHtml(payload.title || props.task.title)}</h2><pre>${escapeHtml(payload.markdown || "")}</pre></article>`;
+        : `<article><h2>${escapeHtml(payload.title || targetTask.title)}</h2><pre>${escapeHtml(payload.markdown || "")}</pre></article>`;
     rawPreviewHtml.value = htmlContent;
     pageCount.value = typeof payload.pageCount === "number" && payload.pageCount >= 1 ? payload.pageCount : 1;
   } catch (err) {
     if (mySeq !== activeReqSeq || ac.signal.aborted) {
       return;
+    }
+    // 对齐真 FastAPI：报告预览端点返 404 且存在 artifactUid 时，优雅降级为拉取 /artifacts/{uid} 原文预览
+    if (err instanceof AgentClientError && err.status === 404 && targetTask.artifact?.artifactUid) {
+      try {
+        const blob = await props.client.requestBlob(getArtifactDownloadPath(targetTask), {
+          method: "GET",
+          signal: ac.signal,
+        });
+        if (mySeq !== activeReqSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+          return;
+        }
+        const lowerName = (targetTask.artifact.filename || "").toLowerCase();
+        const isPdf = blob.type.includes("pdf") || lowerName.endsWith(".pdf");
+        const rawText = isPdf ? "" : await blob.text();
+        // 二次校验序列号与窗口状态，防止慢 blob.text() 解码结束后覆盖新请求结果
+        if (mySeq !== activeReqSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+          return;
+        }
+        rawPreviewHtml.value = isPdf
+          ? `<article><h2>${escapeHtml(targetTask.title)}</h2><p>当前服务端未提供在线报告渲染端点，且产物为 PDF 二进制文件，请点击右上角「下载原文」查看。</p></article>`
+          : `<article><h2>${escapeHtml(targetTask.title)}</h2><pre>${escapeHtml(rawText)}</pre></article>`;
+        pageCount.value = 1;
+        fallbackNotice.value = "当前服务端未提供在线报告渲染端点，已降级为 /artifacts/{uid} 原始产物安全预览。";
+        return;
+      } catch (fallbackErr) {
+        if (mySeq !== activeReqSeq || ac.signal.aborted) {
+          return;
+        }
+        rawPreviewHtml.value = "";
+        errorMessage.value = formatRequestError(fallbackErr, "降级拉取原文预览失败");
+        return;
+      }
     }
     rawPreviewHtml.value = "";
     errorMessage.value = formatRequestError(err, "预览加载失败");
@@ -224,6 +260,29 @@ async function exportPdf(): Promise<void> {
     if (myExpSeq !== activeExportSeq || ac.signal.aborted) {
       return;
     }
+    if (err instanceof AgentClientError && err.status === 404) {
+      const lowerName = (targetTask.artifact?.filename || "").toLowerCase();
+      if (targetTask.artifact?.artifactUid && (lowerName.endsWith(".pdf") || targetTask.artifact.mimeType?.includes("pdf"))) {
+        try {
+          const blob = await props.client.requestBlob(getArtifactDownloadPath(targetTask), {
+            method: "GET",
+            signal: ac.signal,
+          });
+          if (myExpSeq !== activeExportSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+            return;
+          }
+          const outName = targetTask.artifact.filename || `${targetTask.title || targetTaskUid}.pdf`;
+          triggerBlobDownload(blob, outName);
+          exportStatus.value = `已降级下载原始 PDF：${outName}（${blob.size} B）`;
+          emit("exported", outName, blob.size);
+          return;
+        } catch {
+          // 降级下载失败则回退到下方温和提示
+        }
+      }
+      fallbackNotice.value = "当前服务端暂不支持服务端 PDF 导出端点（HTTP 404），请点击「下载原文」获取产物文件。";
+      return;
+    }
     errorMessage.value = formatRequestError(err, "PDF 导出失败");
   } finally {
     if (myExpSeq === activeExportSeq) {
@@ -247,7 +306,7 @@ async function downloadSource(): Promise<void> {
   downloadingSource.value = true;
   errorMessage.value = null;
   try {
-    const blob = await props.client.requestBlob(`/tasks/${encodeURIComponent(targetTaskUid)}/artifact/download`, {
+    const blob = await props.client.requestBlob(getArtifactDownloadPath(targetTask), {
       method: "GET",
       signal: ac.signal,
     });
@@ -277,6 +336,7 @@ watch(
   ([isOpen, tid]) => {
     clearPendingAsync();
     exportStatus.value = "";
+    fallbackNotice.value = "";
     errorMessage.value = null;
     if (isOpen && tid) {
       mode.value = props.initialMode;
@@ -400,6 +460,9 @@ onUnmounted(() => {
 
       <div v-if="exportStatus" class="reader-export-banner" data-testid="reader-export-status">
         {{ exportStatus }}
+      </div>
+      <div v-if="fallbackNotice" class="reader-fallback-banner" data-testid="reader-fallback-banner">
+        {{ fallbackNotice }}
       </div>
       <div v-if="errorMessage" class="reader-error-banner" data-testid="reader-error-banner">
         {{ errorMessage }}
@@ -526,6 +589,13 @@ onUnmounted(() => {
   color: #047857;
   font-size: 12px;
   border-bottom: 1px solid #a7f3d0;
+}
+.reader-fallback-banner {
+  padding: 6px 16px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  border-bottom: 1px solid #fde68a;
 }
 .reader-error-banner {
   padding: 6px 16px;

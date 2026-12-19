@@ -3,10 +3,10 @@ import type { ToolAuditRecord, TransitionRecord, TurnAuditRecord, TurnPhase } fr
 import { ref } from "vue";
 
 defineProps<{
-  turnAudits: TurnAuditRecord[];
-  toolAudits: ToolAuditRecord[];
+  turnAudits: readonly TurnAuditRecord[];
+  toolAudits: readonly ToolAuditRecord[];
   currentPhase?: TurnPhase | null;
-  transitions?: TransitionRecord[];
+  transitions?: readonly TransitionRecord[];
 }>();
 
 defineEmits<{
@@ -61,7 +61,7 @@ const activeTab = ref<"turns" | "tools" | "lt">("turns");
           <span class="status-tag" :data-status="item.status">{{ item.status }}</span>
         </div>
         <div class="row-meta">
-          {{ item.latencyMs }}ms · {{ item.totalTokens }} tok · Guard: {{ item.guardVerdict || "n/a" }}
+          {{ item.latencyMs }}ms · {{ item.totalTokens }} tok<span v-if="item.reasoningTokens && item.reasoningTokens > 0"> (推理 {{ item.reasoningTokens }})</span> · Guard: {{ item.guardVerdict || "n/a" }}
         </div>
       </div>
     </div>

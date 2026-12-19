@@ -100,7 +100,7 @@ describe("真 Blob 下载与 401 单飞刷新链路测试", () => {
       if (url.includes("/report/preview")) {
         return Response.json({ title: SAMPLE_TASK.title, html: "<article>原文</article>" });
       }
-      if (url.includes("/artifact/download")) {
+      if (url.includes("/artifacts/art_pdf_1")) {
         return new Response("# 原文 Markdown", {
           status: 200,
           headers: { "Content-Type": "text/markdown", "X-Content-Type-Options": "nosniff" },

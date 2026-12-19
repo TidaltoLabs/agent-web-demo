@@ -20,9 +20,9 @@ const props = withDefaults(
   defineProps<{
     content: string;
     isStreaming: boolean;
-    chartsById: Record<string, ChartArtifactView>;
-    evidenceTables: EvidenceTableView[];
-    customArtifactsById?: Record<string, CustomArtifactView>;
+    chartsById: Readonly<Record<string, ChartArtifactView>>;
+    evidenceTables: readonly EvidenceTableView[];
+    customArtifactsById?: Readonly<Record<string, CustomArtifactView>>;
   }>(),
   {
     customArtifactsById: () => ({}),
@@ -57,6 +57,26 @@ function getKpiItems(art: CustomArtifactView | null): Array<Record<string, unkno
 function getMermaidCheck(code: string | null | undefined) {
   if (!code) return null;
   return validateMermaidSource(code);
+}
+
+/** 兼容读取 Mermaid 图表源码：优先 `diagramCode`，回退 `option.code`。 */
+function getChartMermaidCode(chart: ChartArtifactView | null): string | null {
+  if (!chart) return null;
+  if (typeof chart.diagramCode === "string" && chart.diagramCode.trim()) {
+    return chart.diagramCode;
+  }
+  if (chart.chartType === "mermaid" && typeof chart.option.code === "string" && chart.option.code.trim()) {
+    return chart.option.code;
+  }
+  return null;
+}
+
+/** 读取图表主题标识（保留 `theme`、`metadata.echartsTheme`、`metadata.theme` 不被丢弃）。 */
+function getChartTheme(chart: ChartArtifactView | null): string | null {
+  if (!chart) return null;
+  if (typeof chart.theme === "string" && chart.theme.trim()) return chart.theme.trim();
+  const metaTheme = chart.metadata?.echartsTheme ?? chart.metadata?.theme;
+  return typeof metaTheme === "string" && metaTheme.trim() ? metaTheme.trim() : null;
 }
 
 function toRowCells(tbl: EvidenceTableView, row: unknown): unknown[] {
@@ -95,7 +115,7 @@ function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void
     format,
     filename: tbl.title || tbl.tableId,
     sheetName: getTableScopeLabel(tbl) ?? "证据明细",
-    headers: tbl.columns,
+    headers: [...tbl.columns],
     rows: rowsAsArrays,
   });
 }
@@ -119,15 +139,19 @@ function renderInlineTokens(source: string): InlineToken[] {
         v-if="seg.type === 'anchor' && seg.anchorKind === 'chart'"
         class="chart-card"
         :data-chart-id="seg.targetId"
+        :data-echarts-theme="getChartTheme(getChartForSegment(seg)) ?? undefined"
       >
         <div class="chart-title">
           图表证据：{{ getChartForSegment(seg)?.title ?? `[[chart:${seg.targetId}]]` }}
+          <span v-if="getChartTheme(getChartForSegment(seg))" class="scope-tag" data-testid="chart-theme-badge">
+            主题：{{ getChartTheme(getChartForSegment(seg)) }}
+          </span>
         </div>
-        <div v-if="getChartForSegment(seg)?.diagramCode" class="mermaid-preview" data-testid="mermaid-preview">
+        <div v-if="getChartMermaidCode(getChartForSegment(seg))" class="mermaid-preview" data-testid="mermaid-preview">
           <small>
-            Mermaid 校验：{{ getMermaidCheck(getChartForSegment(seg)?.diagramCode)?.ok ? "通过" : "异常" }}
+            Mermaid 校验：{{ getMermaidCheck(getChartMermaidCode(getChartForSegment(seg)))?.ok ? "通过" : "异常" }}
           </small>
-          <pre class="chart-option">{{ getChartForSegment(seg)?.diagramCode }}</pre>
+          <pre class="chart-option">{{ getChartMermaidCode(getChartForSegment(seg)) }}</pre>
         </div>
         <pre v-else-if="getChartForSegment(seg)" class="chart-option">{{
           JSON.stringify(getChartForSegment(seg)?.option, null, 2)
@@ -171,8 +195,17 @@ function renderInlineTokens(source: string): InlineToken[] {
         <pre class="chart-option">{{ seg.code }}</pre>
       </div>
 
-      <div v-else-if="seg.type === 'echarts'" class="chart-card">
-        <div class="chart-title">ECharts 配置围栏</div>
+      <div
+        v-else-if="seg.type === 'echarts'"
+        class="chart-card"
+        :data-echarts-theme="typeof seg.meta?.flags?.theme === 'string' ? seg.meta.flags.theme : undefined"
+      >
+        <div class="chart-title">
+          ECharts 配置围栏
+          <span v-if="typeof seg.meta?.flags?.theme === 'string'" class="scope-tag" data-testid="chart-theme-badge">
+            主题：{{ seg.meta.flags.theme }}
+          </span>
+        </div>
         <pre class="chart-option">{{ seg.code }}</pre>
       </div>
 

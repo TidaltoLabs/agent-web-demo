@@ -623,6 +623,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     const iframeEl = drawerWrapper.get('[data-testid="reader-iframe"]');
     expect(iframeEl.attributes("sandbox")).toBe("");
     const iframeBefore = iframeEl.attributes("srcdoc") ?? "";
+    expect(iframeBefore).toContain("Content-Security-Policy");
     expect(iframeBefore).toContain("最新分页响应内容");
     // 完整保留 <head><style> 且禁止破坏性 <\/style> 转义，同时剥离脚本与内联事件
     expect(iframeBefore).toContain("<style>.page{color:#111;}</style>");
@@ -668,10 +669,203 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     await createRunResp.text();
     const listedTasks = (await (await dlFetch("http://mock.local/tasks?conversationUid=conv_dl")).json()) as Array<{
       taskUid: string;
+      artifact?: { artifactUid: string };
     }>;
     const dlResp = await dlFetch(`http://mock.local/tasks/${listedTasks[0]!.taskUid}/artifact/download`);
     expect(dlResp.status).toBe(200);
     expect(await dlResp.text()).toContain("Mock 产物下载内容");
+
+    const stdArtResp = await dlFetch(`http://mock.local/artifacts/${listedTasks[0]!.artifact!.artifactUid}`);
+    expect(stdArtResp.status).toBe(200);
+    expect(await stdArtResp.text()).toContain("Mock 标准产物内容");
+  });
+
+  it("M36c: P0-B HITL revise 必传 approved=false、P0-F 404 优雅降级预览原文、Mermaid option.code 与 echartsTheme 保真", async () => {
+    const ReportReaderDrawer = (await import("../src/components/ReportReaderDrawer.vue")).default;
+    const StreamingMarkdownView = (await import("../src/components/StreamingMarkdownView.vue")).default;
+
+    // 1. P0-B: hitl_form 点击 revise 时，POST /runs 载荷必须满足 action="revise" && approved=false
+    const baseMock = createMockAgentFetch();
+    const sentHitlResolutions: Array<Record<string, unknown>> = [];
+    const spyFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/runs") && (init?.method ?? "GET").toUpperCase() === "POST" && init?.body) {
+        const parsed = JSON.parse(String(init.body)) as { hitlResolution?: Record<string, unknown> };
+        if (parsed.hitlResolution) sentHitlResolutions.push(parsed.hitlResolution);
+      }
+      return baseMock(input, init);
+    };
+    const wb = mount(AgentWorkbench, {
+      props: {
+        workbenchOptions: { initialMode: "remote", initialBaseUrl: "http://mock.remote", remoteFetchImpl: spyFetch },
+      },
+    });
+    await waitForSettled();
+    await wb.get('[data-scenario-id="hitl_form"]').trigger("click");
+    await waitForSettled();
+    await wb.get('[data-testid="hitl-custom-input"]').setValue("改为仅工作日告警");
+    await wb.get('[data-testid="hitl-form-revise"]').trigger("click");
+    await waitForSettled();
+    expect(sentHitlResolutions[0]?.action).toBe("revise");
+    expect(sentHitlResolutions[0]?.approved).toBe(false);
+
+    // 2. P0-F: 真 FastAPI 无报告渲染/PDF 端点（返 404）时，降级拉取 /artifacts/{artifactUid} 安全预览
+    const requestedPaths: string[] = [];
+    const fastapiLikeFetch: typeof fetch = async (input) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://api.local");
+      requestedPaths.push(url.pathname);
+      if (url.pathname === "/artifacts/art_fastapi_1") {
+        return new Response("# 真 FastAPI 报告原文\n\n<script>alert(1)</script>纯文本内容", {
+          status: 200,
+          headers: { "Content-Type": "text/markdown; charset=utf-8" },
+        });
+      }
+      return new Response(JSON.stringify({ detail: { code: "NOT_FOUND", message: "无此路由" } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const drawer = mount(ReportReaderDrawer, {
+      props: {
+        open: true,
+        client: new AgentClient({ baseUrl: "http://api.local", fetchImpl: fastapiLikeFetch }),
+        task: {
+          taskUid: "tsk_fa_1",
+          taskType: "deep_report",
+          title: "真后端报告",
+          status: "succeeded",
+          progressPct: 100,
+          conversationUid: "conv_1",
+          artifact: {
+            artifactUid: "art_fastapi_1",
+            filename: "report.md",
+            mimeType: "text/markdown",
+            sizeBytes: 128,
+            storageKey: "reports/art_fastapi_1.md",
+          },
+        },
+      },
+    });
+    await flushPromises();
+    expect(requestedPaths).toContain("/tasks/tsk_fa_1/report/preview");
+    expect(requestedPaths).toContain("/artifacts/art_fastapi_1");
+    expect(drawer.find('[data-testid="reader-error-banner"]').exists()).toBe(false);
+    expect(drawer.get('[data-testid="reader-fallback-banner"]').text()).toContain("降级为 /artifacts/{uid}");
+    const fallbackSrcdoc = drawer.get('[data-testid="reader-iframe"]').attributes("srcdoc") ?? "";
+    expect(fallbackSrcdoc).toContain("真 FastAPI 报告原文");
+    expect(fallbackSrcdoc).not.toContain("<script>alert(1)</script>");
+
+    // 点击 PDF 导出返 404 时同样优雅提示，不出现红字炸裂错误
+    await drawer.get('[data-testid="reader-export-pdf"]').trigger("click");
+    await flushPromises();
+    expect(drawer.find('[data-testid="reader-error-banner"]').exists()).toBe(false);
+    expect(drawer.get('[data-testid="reader-fallback-banner"]').text()).toContain("HTTP 404");
+
+    // 3. Mermaid option.code 回退与 echartsTheme 保留
+    const mdW = mount(StreamingMarkdownView, {
+      props: {
+        content: "[[chart:m_opt]]\n[[chart:e_theme]]",
+        isStreaming: false,
+        chartsById: {
+          m_opt: {
+            chartId: "m_opt",
+            chartType: "mermaid",
+            title: "回退 option.code 流程图",
+            option: { code: "flowchart TD\n  S[开始] --> E[结束]" },
+          },
+          e_theme: {
+            chartId: "e_theme",
+            chartType: "echarts",
+            title: "营收趋势",
+            option: { xAxis: { type: "category" } },
+            metadata: { echartsTheme: "tidalto-dark" },
+          },
+        },
+        evidenceTables: [],
+      },
+    });
+    expect(mdW.get('[data-chart-id="m_opt"] [data-testid="mermaid-preview"]').text()).toContain("Mermaid 校验：通过");
+    expect(mdW.get('[data-chart-id="e_theme"]').attributes("data-echarts-theme")).toBe("tidalto-dark");
+    expect(mdW.get('[data-chart-id="e_theme"] [data-testid="chart-theme-badge"]').text()).toContain("tidalto-dark");
+
+    // 4. P1-4 回归：404 降级分支慢 blob.text() 结束后若已被新请求取代，不得回写旧内容或降级横幅
+    const slowTextGate: { release: ((text: string) => void) | null } = { release: null };
+    const raceBlobFetch: typeof fetch = async (input) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://api.local");
+      if (url.pathname === "/artifacts/art_slow") {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "Content-Type": "text/markdown" }),
+          blob: async () =>
+            ({
+              type: "text/markdown",
+              size: 10,
+              text: () => new Promise<string>((resolve) => { slowTextGate.release = resolve; }),
+            }) as Blob,
+        } as Response;
+      }
+      if (url.pathname.endsWith("/report/paged-preview")) {
+        return Response.json({ title: "新分页响应", pageCount: 2, html: "<article>最新分页内容</article>" });
+      }
+      return new Response(JSON.stringify({ detail: { code: "NOT_FOUND", message: "无" } }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const raceDrawer = mount(ReportReaderDrawer, {
+      props: {
+        open: true,
+        client: new AgentClient({ baseUrl: "http://api.local", fetchImpl: raceBlobFetch }),
+        task: {
+          taskUid: "tsk_slow_blob",
+          taskType: "deep_report",
+          title: "慢降级测试",
+          status: "succeeded",
+          progressPct: 100,
+          conversationUid: "conv_1",
+          artifact: {
+            artifactUid: "art_slow",
+            filename: "slow.md",
+            mimeType: "text/markdown",
+            sizeBytes: 10,
+            storageKey: "reports/slow.md",
+          },
+        },
+      },
+    });
+    await flushPromises();
+    await raceDrawer.get('[data-testid="reader-mode-paginated"]').trigger("click");
+    await flushPromises();
+    slowTextGate.release?.("过期的降级文本内容");
+    await flushPromises();
+    expect(raceDrawer.find('[data-testid="reader-fallback-banner"]').exists()).toBe(false);
+    expect(raceDrawer.get('[data-testid="reader-iframe"]').attributes("srcdoc")).toContain("最新分页内容");
+    expect(raceDrawer.get('[data-testid="reader-iframe"]').attributes("srcdoc")).not.toContain("过期的降级文本内容");
+
+    // 5. P2-1 回归：mockFetch 接收显式 { action: "confirm", approved: true, customInput: "附注" } 时不得误判为 revise
+    const confirmMock = createMockAgentFetch();
+    for (const msg of ["创建定时健康检查任务", "配置告警策略表单"]) {
+      const startRes = await confirmMock("http://mock.local/runs", {
+        method: "POST",
+        body: JSON.stringify({
+          conversationUid: "conv_confirm_note",
+          message: msg,
+          hitlResolution: {
+            requestId: "req_c1",
+            selectedOptionId: "confirm",
+            approved: true,
+            action: "confirm",
+            customInput: "附注：按标准执行",
+            payload: msg.includes("表单") ? { values: { channel: "email", threshold: 80 } } : undefined,
+          },
+        }),
+      });
+      const { runId } = (await startRes.json()) as { runId: string };
+      const sseText = await (await confirmMock(`http://mock.local/runs/${runId}/stream?afterSeq=0`)).text();
+      expect(sseText).not.toContain('"reason":"hitl_revise"');
+      expect(sseText).not.toContain("第 2 轮");
+    }
   });
 
   it("M32b: 多轮历史持久化回显、切会话保真、maxRevisions=0 禁修订、删除会话联动与取消运行", async () => {
