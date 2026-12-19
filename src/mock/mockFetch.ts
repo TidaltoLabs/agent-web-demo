@@ -8,6 +8,7 @@ import {
   type TurnAuditRecord,
   type TurnSnapshot,
 } from "@tidaltolabs/agent-protocol";
+import { createInitialTurnState, dehydrateTurnState, reduceTurnFrame } from "@tidaltolabs/agent-state";
 
 export type DemoScenarioId =
   | "tools_subagent_chart"
@@ -145,11 +146,93 @@ function buildPresetHistorySnapshot(): TurnSnapshot {
   };
 }
 
+function buildPresetHistoryFollowupSnapshot(): TurnSnapshot {
+  return {
+    runId: "run_hist_1",
+    conversationUid: "conv_hist_snapshot",
+    mode: "assistant",
+    status: "completed",
+    finishReason: "stop",
+    thinkingText: "结合上轮指标快照下钻各区域 SLA 达标明细并输出证据表。",
+    thinkingElapsedMs: 140,
+    content: "## 历史巡检追问：各区域 SLA 明细\n\n华东与华南区均达到 99.95% 目标水位，详细分项见下方证据表。",
+    cleanContent: "## 历史巡检追问：各区域 SLA 明细\n\n华东与华南区均达到 99.95% 目标水位，详细分项见下方证据表。",
+    steps: [
+      {
+        stepId: "st_hist_2",
+        toolName: "query_region_sla",
+        title: "下钻区域 SLA 稳定性明细",
+        status: "ok",
+        latencyMs: 68,
+        ok: true,
+        summary: "已返回 3 个大区可用率汇总",
+      },
+    ],
+    charts: [],
+    customArtifacts: [],
+    evidenceTables: [
+      {
+        tableId: "tbl_hist_sla",
+        title: "各区域 SLA 达标明细表",
+        columns: ["区域", "可用率", "P95 延迟（ms）", "状态"],
+        rows: [
+          ["华东区", "99.99%", 138, "达标"],
+          ["华南区", "99.97%", 149, "达标"],
+          ["华北区", "99.96%", 154, "达标"],
+        ],
+        totalRows: 3,
+        truncated: false,
+        metadata: { scopeCode: "ops.sla", scopeName: "平台稳定性域" },
+      },
+    ],
+    citations: [],
+    evidenceMeta: {},
+    tasks: [],
+    usage: { promptTokens: 104, completionTokens: 72, totalTokens: 176 },
+    totalMs: 310,
+    totalSteps: 1,
+    phase: "done",
+    transitions: [
+      { fromPhase: "ingress", toPhase: "route", step: 0, reason: "ingress_ok", timestampMs: 3 },
+      { fromPhase: "route", toPhase: "reconcile", step: 0, reason: "mode_ready", timestampMs: 8 },
+      { fromPhase: "reconcile", toPhase: "call_llm", step: 1, reason: "budget_ok", timestampMs: 18 },
+      { fromPhase: "call_llm", toPhase: "finalize", step: 1, reason: "answer_ready", timestampMs: 158 },
+      { fromPhase: "finalize", toPhase: "done", step: 1, reason: "completed", timestampMs: 165 },
+    ],
+  };
+}
+
+/** `createMockAgentFetch` 的可选鉴权与故障注入配置。 */
+export interface MockAgentFetchOptions {
+  /** 请求日志回调。 */
+  onRequestLog?: (line: string) => void;
+  /** 是否开启 Bearer 鉴权校验（失败返回 HTTP 401）。 */
+  requireAuth?: boolean;
+  /** 返回当前有效访问令牌（默认 `"mock-valid-token"`）。 */
+  validToken?: () => string;
+  /** 请求前故障注入钩子；返回 `Response` 时直接短路响应。 */
+  injectFault?: (pathname: string, method: string) => Response | null;
+}
+
+/** 从 `Request` 或 `RequestInit` 读取指定请求头（大小写无关）。 */
+function readHeaderValue(input: RequestInfo | URL, init: RequestInit | undefined, key: string): string | null {
+  const lowerKey = key.toLowerCase();
+  if (init?.headers) {
+    const h = new Headers(init.headers);
+    const val = h.get(lowerKey);
+    if (val !== null) return val;
+  }
+  if (input instanceof Request) {
+    return input.headers.get(lowerKey);
+  }
+  return null;
+}
+
 /**
- * 构造纯浏览器/Node 内存模拟服务端，完整还原后端 AgentSessionService / FastAPI 全部端点与 SSE v1 协议契约，
+ * 构造纯浏览器/Node 内存模拟服务端，完整还原后端 FastAPI 全部端点与 SSE v1 协议契约，
  * 让开发者在无后端依赖下即可直观验证断点续流、卡片折叠、自定义交付物、动态表单 HITL 与审计看板。
  */
-export function createMockAgentFetch(options: { onRequestLog?: (line: string) => void } = {}): typeof fetch {
+export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeof fetch {
   let seqRunCounter = 0;
   const nowIso = new Date().toISOString();
   const runs = new Map<string, StoredMockRun>();
@@ -177,7 +260,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         mode: "assistant",
         title: "历史快照水合示例（巡检周报）",
         groupName: "示范会话",
-        messageCount: 2,
+        messageCount: 4,
         createdAt: nowIso,
         updatedAt: nowIso,
       },
@@ -202,6 +285,22 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
           metadata: {
             runId: "run_hist_0",
             turnSnapshot: buildPresetHistorySnapshot(),
+          },
+          createdAt: nowIso,
+        },
+        {
+          id: "msg_hist_u2",
+          role: "user",
+          blocks: [{ type: "text", text: "继续展开各区域 SLA 达标明细表" }],
+          createdAt: nowIso,
+        },
+        {
+          id: "msg_hist_a2",
+          role: "assistant",
+          blocks: [{ type: "text", text: "## 历史巡检追问：各区域 SLA 明细\n\n华东与华南区均达到 99.95% 目标水位，详细分项见下方证据表。" }],
+          metadata: {
+            runId: "run_hist_1",
+            turnSnapshot: buildPresetHistoryFollowupSnapshot(),
           },
           createdAt: nowIso,
         },
@@ -765,12 +864,12 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
           delta: "已通过 **synthesis** 降级综合收口：重试恢复正常且敏感字段已脱敏展示。",
         }),
         formatSseFrame("phase_changed", { seq: 16, fromPhase: "synthesis", toPhase: "finalize", step: 2, reason: "synthesized" }),
-        formatSseFrame("phase_changed", { seq: 17, fromPhase: "finalize", toPhase: "done", step: 2, reason: "circuit_breaker" }),
+        formatSseFrame("phase_changed", { seq: 17, fromPhase: "finalize", toPhase: "failed", step: 2, reason: "circuit_breaker" }),
         formatSseFrame("done", {
           seq: 18,
           finishReason: "circuit_breaker",
           usage: { promptTokens: 110, completionTokens: 68, cachedTokens: 40 },
-          telemetry: { phase: "done", breakerTrippedScopes: ["tool:query_sensitive_ledger"] },
+          telemetry: { phase: "failed", breakerTrippedScopes: ["tool:query_sensitive_ledger"] },
         }),
       ];
     }
@@ -879,6 +978,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
           ["数据中枢", 260, "+19.0%"],
         ],
         totalRows: 3,
+        metadata: { scopeCode: "finance.q4", scopeName: "Q4 营收核算域" },
       }),
       formatSseFrame("content_delta", {
         seq: 17,
@@ -896,11 +996,31 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
   }
 
   function recordRunCompletion(run: StoredMockRun): void {
+    const ts = new Date().toISOString();
+    const parsedFrames = run.frames.map((raw) => parseSseFrame(raw));
+
+    // 使用状态机归约器将完整 SSE 帧聚合为可持久化 TurnSnapshot，按 metadata.runId 幂等写入会话历史
+    const conv = ensureConv(run.conversationUid);
+    const convMessages = messagesByConv.get(run.conversationUid) ?? [];
+    if (!convMessages.some((m) => m.metadata?.runId === run.runId)) {
+      const reducedView = parsedFrames.reduce(reduceTurnFrame, createInitialTurnState());
+      const snapshot = dehydrateTurnState(reducedView);
+      const assistantMsg: CanonicalMessage = {
+        id: `msg_a_${run.runId}`,
+        role: "assistant",
+        blocks: [{ type: "text", text: snapshot.cleanContent || snapshot.content }],
+        metadata: { runId: run.runId, turnSnapshot: snapshot },
+        createdAt: ts,
+      };
+      convMessages.push(assistantMsg);
+      messagesByConv.set(run.conversationUid, convMessages);
+      conv.messageCount = convMessages.length;
+      conv.updatedAt = ts;
+    }
+
     if (turnAudits.some((a) => a.runId === run.runId)) {
       return;
     }
-    const ts = new Date().toISOString();
-    const parsedFrames = run.frames.map((raw) => parseSseFrame(raw));
     const doneFrame = [...parsedFrames].reverse().find((f) => f.event === "done");
     const donePayload = (doneFrame?.payload as Record<string, unknown> | undefined) ?? null;
     const finishReason = typeof donePayload?.finishReason === "string" ? donePayload.finishReason : "stop";
@@ -944,7 +1064,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     const status =
       finishReason === "hitl_paused"
         ? "hitl_paused"
-        : finishReason === "error"
+        : finishReason === "error" || finishReason === "circuit_breaker"
           ? "failed"
           : finishReason === "cancelled"
             ? "cancelled"
@@ -1019,6 +1139,10 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         for (let i = 0; i < run.frames.length; i += 1) {
+          if (!run.active) {
+            controller.close();
+            return;
+          }
           const seqNum = i + 1;
           if (seqNum <= afterSeq) {
             continue;
@@ -1060,8 +1184,10 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
             return;
           }
         }
-        run.active = false;
-        recordRunCompletion(run);
+        if (run.active) {
+          run.active = false;
+          recordRunCompletion(run);
+        }
         controller.close();
       },
     });
@@ -1131,6 +1257,19 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
     const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const url = new URL(rawUrl, "http://mock.local");
     const method = (init?.method ?? "GET").toUpperCase();
+
+    // 0. 故障注入钩子与可选 Bearer 鉴权校验
+    const faultResp = options.injectFault?.(url.pathname, method);
+    if (faultResp) {
+      return faultResp;
+    }
+    if (options.requireAuth) {
+      const authHeader = readHeaderValue(input, init, "authorization") ?? "";
+      const expectedToken = options.validToken?.() ?? "mock-valid-token";
+      if (authHeader !== `Bearer ${expectedToken}`) {
+        return jsonError(401, "UNAUTHORIZED", "访问令牌已失效或缺失，请重新刷新凭证。");
+      }
+    }
 
     // 1. 两步启动运行 POST /runs
     if (url.pathname === "/runs" && method === "POST") {
@@ -1325,6 +1464,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `attachment; filename="${encodeURIComponent(t.title)}.pdf"`,
+          "X-Content-Type-Options": "nosniff",
         },
       });
     }
@@ -1341,6 +1481,7 @@ export function createMockAgentFetch(options: { onRequestLog?: (line: string) =>
         headers: {
           "Content-Type": `${t.artifact.mimeType}; charset=utf-8`,
           "Content-Disposition": `attachment; filename="${encodeURIComponent(t.artifact.filename)}"`,
+          "X-Content-Type-Options": "nosniff",
         },
       });
     }

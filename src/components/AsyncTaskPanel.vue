@@ -9,6 +9,7 @@ defineProps<{
 defineEmits<{
   cancelTask: [taskUid: string];
   openReader: [task: AsyncTaskRecord];
+  downloadArtifact: [task: AsyncTaskRecord];
 }>();
 
 function isReadableReportTask(task: AsyncTaskRecord): boolean {
@@ -58,6 +59,15 @@ function isReadableReportTask(task: AsyncTaskRecord): boolean {
           @click="$emit('openReader', task)"
         >
           在线阅读
+        </button>
+        <button
+          type="button"
+          class="download-btn"
+          data-testid="download-artifact-btn"
+          :data-task-uid="task.taskUid"
+          @click="$emit('downloadArtifact', task)"
+        >
+          下载产物
         </button>
       </div>
     </div>
@@ -136,6 +146,15 @@ function isReadableReportTask(task: AsyncTaskRecord): boolean {
   border: 1px solid #2563eb;
   background: #eff6ff;
   color: #1d4ed8;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.download-btn {
+  border: 1px solid #059669;
+  background: #ecfdf5;
+  color: #047857;
   border-radius: 4px;
   padding: 2px 8px;
   font-size: 11px;

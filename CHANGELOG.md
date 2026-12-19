@@ -2,6 +2,32 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [Unreleased]
+
+### 破坏性变更
+- `ReportReaderDrawer.vue` Props 由 `fetchImpl`/`baseUrl` 变更为必填 `client: AgentClient`，统一复用 `requestJson` / `requestBlob` 与 401 单飞刷新，彻底消除组件内裸 `fetch` 调用。
+- `StreamingMarkdownView.vue` 对齐 M29a 契约，移除 `EvidenceTableView.scopeName` / `scopeCode` 顶层读取，改为读取 `metadata.scopeName` → `metadata.scopeCode`。
+- `HitlPromptCard.vue` 移除 `locked_outline` / `topic` 字段名硬编码特判，多行文本域严格由 `field.fieldType === "textarea"` 驱动（行数读 `field.metadata?.rows`，默认 `4`）。
+
+### Added
+- 新增 `src/utils/blobDownload.ts`：`triggerBlobDownload(blob, filename)` 触发浏览器真 Blob 文件下载并在 `finally` 中移除隐藏锚点与回收对象 URL。
+- 新增 `src/utils/htmlSanitizer.ts`：零第三方依赖的 `DOMParser` + 严格白名单 AST 重建序列化器，提供 `sanitizeHtmlFragment`、`sanitizeHtmlDocument`、`sanitizeSafeUrl` 与 `sanitizeCssText`。
+- 新增 `src/components/TurnMessageCard.vue`：承载单轮思考/步骤/HITL/正文/错误与熔断横幅渲染，历史轮次本地独立维护折叠状态。
+- `AsyncTaskPanel.vue` 新增「下载产物」按钮与 `@download-artifact` 事件；`ReportReaderDrawer.vue` 新增「下载原文」按钮。
+- `mockFetch.ts` 扩充 `conv_hist_snapshot` 为 2 轮完整多轮历史，新增 `recordRunCompletion` 幂等持久化 `TurnSnapshot`，并支持 `requireAuth`、`validToken` 与 `injectFault` 故障注入钩子。
+- 新增 `tests/sanitizer.test.ts`、`tests/blob-download.test.ts` 与 `tests/remote-faults.test.ts` 测试套件，并扩充 `tests/workbench.test.ts` 覆盖多轮历史闭环、切会话保真、`maxRevisions: 0`、删除会话联动与取消运行。
+
+### Changed
+- 全面瘦身 `src/composables/useAgentWorkbench.ts`（`350` 行 → `202` 行），以 `sessionState` 与 `clientRef` 为单一事实源，删除手工 `turnController` 代理壳、`dehydrateTurnState`、5 处手工 `bindConversation`、`resumeAbortController`、`activeFetch` 与全部静默吞错。
+- `mockFetch.ts` 中 `lt_resilience_synthesis` 剧本的 `circuit_breaker` 终态对齐为 `phase: "failed"`、审计状态记 `"failed"`，`evidence_table` 补充 `metadata: { scopeCode: "finance.q4", scopeName: "Q4 营收核算域" }`。
+- `HitlPromptCard.vue` 在 `maxRevisions === 0` 时展示「单轮确认（不可修订，请直接确认或取消）」。
+- `AgentWorkbench.vue` 接入 `conversation-thread` 多轮对话流（末条活跃轮按 `runId` 去重）、全局 `workbench-error-banner` 与会话删除按钮。
+
+### Security
+- `ReportReaderDrawer.vue` 弃用旧版正则清洗，接入 `sanitizeHtmlDocument` / `sanitizeCssText` 并保留 `<iframe sandbox="">` 双重防御。
+- `StreamingMarkdownView.vue` 行内超链接增加 `sanitizeSafeUrl` 协议复核并补齐 `rel="noopener noreferrer"`。
+- `htmlSanitizer.ts` 整树丢弃 `script`/`style`/`iframe`/`svg`/`math` 等高危标签与畸形标签名，剥离实体混淆与控制字符伪协议 URL，显式拒绝 `data:image/svg+xml`。
+
 ## [1.0.0] - 2026-12-19
 
 - **正式版 GA 发布**：对齐 `@tidaltolabs/agent-*` `^1.0.0` 与全部 `markdown-kit` 依赖 `^0.8.1`，`mockFetch.ts` 示例插件版本升级为 `1.0.0`。

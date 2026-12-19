@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { AgentClientError, type AgentClient } from "@tidaltolabs/agent-client";
 import type { AsyncTaskRecord } from "@tidaltolabs/agent-protocol";
 import { computed, onUnmounted, ref, watch } from "vue";
+import { triggerBlobDownload } from "../utils/blobDownload.js";
+import { escapeHtml, sanitizeHtmlDocument } from "../utils/htmlSanitizer.js";
 
 export type ReaderPreviewMode = "continuous" | "paginated";
 
@@ -16,14 +19,11 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     task: AsyncTaskRecord | null;
-    fetchImpl?: typeof fetch;
-    baseUrl?: string;
+    client: AgentClient;
     initialMode?: ReaderPreviewMode;
     debounceMs?: number;
   }>(),
   {
-    fetchImpl: undefined,
-    baseUrl: "",
     initialMode: "continuous",
     debounceMs: 180,
   }
@@ -39,6 +39,7 @@ const zoomPct = ref<number>(100);
 const selectedTheme = ref<string>("formal-report");
 const loading = ref<boolean>(false);
 const exporting = ref<boolean>(false);
+const downloadingSource = ref<boolean>(false);
 const errorMessage = ref<string | null>(null);
 const exportStatus = ref<string>("");
 const pageCount = ref<number>(1);
@@ -46,57 +47,41 @@ const rawPreviewHtml = ref<string>("");
 
 let activeReqSeq = 0;
 let activeExportSeq = 0;
+let activeSourceSeq = 0;
 let zoomTimer: ReturnType<typeof setTimeout> | null = null;
 let activeAbort: AbortController | null = null;
 let exportAbort: AbortController | null = null;
+let sourceAbort: AbortController | null = null;
 
-function effectiveFetch(): typeof fetch {
-  return props.fetchImpl ?? globalThis.fetch.bind(globalThis);
-}
-
-function normalizedBaseUrl(): string {
-  return (props.baseUrl || "").replace(/\/+$/, "");
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function sanitizePreviewFragment(htmlText: string): string {
-  // 若下游返回完整 HTML 文档，保留 <head> 内 <style> 并提取 <body> 片段（严禁破坏性转义 </style>，避免引发 RAWTEXT 吞噬正文白屏）
-  const headStyles = Array.from(htmlText.matchAll(/<head\b[^>]*>([\s\S]*?)<\/head\s*>/gi))
-    .flatMap((m) => Array.from((m[1] || "").matchAll(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi)).map((s) => s[0]))
-    .join("\n");
-  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/i.exec(htmlText);
-  const extracted = bodyMatch ? `${headStyles}\n${bodyMatch[1] ?? ""}` : htmlText;
-  return extracted
-    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, "")
-    .replace(/<iframe\b[\s\S]*?<\/iframe\s*>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript\s*:/gi, "blocked:");
+function formatRequestError(err: unknown, prefix: string): string {
+  if (err instanceof AgentClientError) {
+    const codePart = err.code ? ` · ${err.code}` : "";
+    const msgPart = err.message ? `：${err.message}` : "";
+    return `${prefix}（HTTP ${err.status}${codePart}）${msgPart}`;
+  }
+  return err instanceof Error ? err.message : prefix;
 }
 
 function buildSafeSrcdoc(bodyHtml: string, currentMode: ReaderPreviewMode, zoom: number, title: string): string {
   const safeScale = (Math.max(50, Math.min(200, zoom)) / 100).toFixed(2);
-  const safeBody = sanitizePreviewFragment(bodyHtml);
+  const { bodyHtml: safeBody, stylesCss } = sanitizeHtmlDocument(bodyHtml);
   const safeTitle = escapeHtml(title || "专项报告预览");
   const modeCss =
     currentMode === "paginated"
       ? ".reader-root{background:#e2e8f0;padding:18px;} .reader-page,.page{background:#fff;max-width:794px;margin:0 auto 16px;padding:28px 34px;box-shadow:0 2px 10px rgba(15,23,42,.12);border-radius:4px;}"
       : ".reader-root{background:#fff;max-width:860px;margin:0 auto;padding:24px 30px;}";
+  const extraStyleBlock = stylesCss ? `<style>${stylesCss}</style>` : "";
 
   return [
-    "<!doctype html><html><head><meta charset=\"utf-8\">",
+    '<!doctype html><html><head><meta charset="utf-8">',
     `<title>${safeTitle}</title>`,
-    `<style>html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;line-height:1.65;}`,
+    "<style>html,body{margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#0f172a;line-height:1.65;}",
     `.reader-stage{transform-origin:top center;transform:scale(${safeScale});}`,
     `${modeCss}`,
     "h1,h2,h3{color:#1e293b;margin-top:1.1em;} table{border-collapse:collapse;width:100%;margin:12px 0;} th,td{border:1px solid #cbd5e1;padding:6px 10px;text-align:left;}",
-    "</style></head>",
+    "</style>",
+    extraStyleBlock,
+    "</head>",
     `<body><div class="reader-root"><div class="reader-stage">${safeBody}</div></div></body></html>`,
   ].join("");
 }
@@ -125,6 +110,10 @@ function clearPendingAsync(): void {
   exportAbort = null;
   activeExportSeq += 1;
   exporting.value = false;
+  sourceAbort?.abort();
+  sourceAbort = null;
+  activeSourceSeq += 1;
+  downloadingSource.value = false;
 }
 
 async function loadPreview(): Promise<void> {
@@ -142,24 +131,17 @@ async function loadPreview(): Promise<void> {
   loading.value = true;
   errorMessage.value = null;
 
-  const base = normalizedBaseUrl();
   const encodedUid = encodeURIComponent(targetTaskUid);
   const endpoint =
     targetMode === "paginated"
-      ? `${base}/tasks/${encodedUid}/report/paged-preview?scale=${targetScale}&theme=${encodeURIComponent(selectedTheme.value)}`
-      : `${base}/tasks/${encodedUid}/report/preview?scale=${targetScale}`;
+      ? `/tasks/${encodedUid}/report/paged-preview?scale=${targetScale}&theme=${encodeURIComponent(selectedTheme.value)}`
+      : `/tasks/${encodedUid}/report/preview?scale=${targetScale}`;
 
   try {
-    const resp = await effectiveFetch()(endpoint, { method: "GET", signal: ac.signal });
-    if (mySeq !== activeReqSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
-      return;
-    }
-    if (!resp.ok) {
-      errorMessage.value = `预览加载失败（HTTP ${resp.status}）`;
-      loading.value = false;
-      return;
-    }
-    const payload = (await resp.json()) as PreviewPayload;
+    const payload = await props.client.requestJson<PreviewPayload>(endpoint, {
+      method: "GET",
+      signal: ac.signal,
+    });
     // 二次校验序列号，严格丢弃慢请求回写的过期响应
     if (mySeq !== activeReqSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
       return;
@@ -170,13 +152,19 @@ async function loadPreview(): Promise<void> {
         : `<article><h2>${escapeHtml(payload.title || props.task.title)}</h2><pre>${escapeHtml(payload.markdown || "")}</pre></article>`;
     rawPreviewHtml.value = htmlContent;
     pageCount.value = typeof payload.pageCount === "number" && payload.pageCount >= 1 ? payload.pageCount : 1;
-    loading.value = false;
   } catch (err) {
     if (mySeq !== activeReqSeq || ac.signal.aborted) {
       return;
     }
-    errorMessage.value = err instanceof Error ? err.message : "预览加载失败";
-    loading.value = false;
+    rawPreviewHtml.value = "";
+    errorMessage.value = formatRequestError(err, "预览加载失败");
+  } finally {
+    if (mySeq === activeReqSeq) {
+      loading.value = false;
+      if (activeAbort === ac) {
+        activeAbort = null;
+      }
+    }
   }
 }
 
@@ -213,10 +201,9 @@ async function exportPdf(): Promise<void> {
   exporting.value = true;
   exportStatus.value = "";
   errorMessage.value = null;
-  const base = normalizedBaseUrl();
   const encodedUid = encodeURIComponent(targetTaskUid);
   try {
-    const resp = await effectiveFetch()(`${base}/tasks/${encodedUid}/report/pdf`, {
+    const blob = await props.client.requestBlob(`/tasks/${encodedUid}/report/pdf`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: ac.signal,
@@ -229,27 +216,57 @@ async function exportPdf(): Promise<void> {
     if (myExpSeq !== activeExportSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
       return;
     }
-    if (!resp.ok) {
-      errorMessage.value = `PDF 导出失败（HTTP ${resp.status}）`;
-      return;
-    }
-    const buf = await resp.arrayBuffer();
-    if (myExpSeq !== activeExportSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
-      return;
-    }
     const outName = (targetTask.artifact?.filename || targetTask.title || "report").replace(/\.md$/i, "") + ".pdf";
-    exportStatus.value = `已导出 PDF：${outName}（${buf.byteLength} B）`;
-    emit("exported", outName, buf.byteLength);
+    triggerBlobDownload(blob, outName);
+    exportStatus.value = `已导出 PDF：${outName}（${blob.size} B）`;
+    emit("exported", outName, blob.size);
   } catch (err) {
     if (myExpSeq !== activeExportSeq || ac.signal.aborted) {
       return;
     }
-    errorMessage.value = err instanceof Error ? err.message : "PDF 导出异常";
+    errorMessage.value = formatRequestError(err, "PDF 导出失败");
   } finally {
     if (myExpSeq === activeExportSeq) {
       exporting.value = false;
       if (exportAbort === ac) {
         exportAbort = null;
+      }
+    }
+  }
+}
+
+async function downloadSource(): Promise<void> {
+  if (!props.open || !props.task || downloadingSource.value) return;
+  const targetTask = props.task;
+  const targetTaskUid = targetTask.taskUid;
+  const mySeq = ++activeSourceSeq;
+  sourceAbort?.abort();
+  const ac = new AbortController();
+  sourceAbort = ac;
+
+  downloadingSource.value = true;
+  errorMessage.value = null;
+  try {
+    const blob = await props.client.requestBlob(`/tasks/${encodeURIComponent(targetTaskUid)}/artifact/download`, {
+      method: "GET",
+      signal: ac.signal,
+    });
+    if (mySeq !== activeSourceSeq || !props.open || props.task?.taskUid !== targetTaskUid) {
+      return;
+    }
+    const outName = targetTask.artifact?.filename || `${targetTask.title || targetTaskUid}.md`;
+    triggerBlobDownload(blob, outName);
+    exportStatus.value = `已下载原文：${outName}（${blob.size} B）`;
+  } catch (err) {
+    if (mySeq !== activeSourceSeq || ac.signal.aborted) {
+      return;
+    }
+    errorMessage.value = formatRequestError(err, "原文下载失败");
+  } finally {
+    if (mySeq === activeSourceSeq) {
+      downloadingSource.value = false;
+      if (sourceAbort === ac) {
+        sourceAbort = null;
       }
     }
   }
@@ -360,6 +377,15 @@ onUnmounted(() => {
             <option value="formal-report">正式报告主题</option>
             <option value="business-brief">商务简报主题</option>
           </select>
+          <button
+            type="button"
+            class="tool-btn"
+            data-testid="reader-download-source"
+            :disabled="downloadingSource"
+            @click="downloadSource"
+          >
+            {{ downloadingSource ? "下载中..." : "下载原文" }}
+          </button>
           <button
             type="button"
             class="export-pdf-btn"

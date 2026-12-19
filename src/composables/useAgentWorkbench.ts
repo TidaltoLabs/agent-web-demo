@@ -1,350 +1,198 @@
-import {
-  AgentClient,
-  SessionStorageSeqStore,
-  type ConversationSummary,
-  type StreamReconnectEvent,
-} from "@tidaltolabs/agent-client";
-import type {
-  AsyncTaskRecord,
-  HitlAction,
-  HitlResolution,
-  ToolAuditRecord,
-  TurnAuditRecord,
-  TurnSnapshot,
-} from "@tidaltolabs/agent-protocol";
-import {
-  ConversationSessionController,
-  TaskBoardController,
-  createInitialTurnState,
-  dehydrateTurnState,
-  getTurnPhaseCategory,
-  getVisibleSteps,
-  type SessionTurnItem,
-  type TaskBoardState,
-  type TurnViewState,
-} from "@tidaltolabs/agent-state";
+import { AgentClient, SessionStorageSeqStore, type StreamReconnectEvent } from "@tidaltolabs/agent-client";
+import type { AsyncTaskRecord, HitlAction, HitlResolution, ToolAuditRecord, TurnAuditRecord } from "@tidaltolabs/agent-protocol";
+import { ConversationSessionController, TaskBoardController, getTurnPhaseCategory, getVisibleSteps, type ConversationSessionState, type TaskBoardState } from "@tidaltolabs/agent-state";
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { createMockAgentFetch } from "../mock/mockFetch.js";
+import { triggerBlobDownload } from "../utils/blobDownload.js";
+
+/** `useAgentWorkbench` 的可选运行时配置（支持测试或真实宿主注入鉴权与自定义 fetch）。 */
+export interface UseAgentWorkbenchOptions {
+  initialMode?: "mock" | "remote";
+  initialBaseUrl?: string;
+  remoteFetchImpl?: typeof fetch;
+  getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
+  onUnauthorized?: () => Promise<void> | void;
+  credentials?: RequestCredentials;
+}
 
 /**
- * Vue 3 组合式工作台适配器（接入 v1.0.0 无头编排范式）：
- * 复用单实例 `AgentClient` + `ConversationSessionController`（内置 `FrameBatcher` RAF 合帧）、
- * `createInitialTurnState()`、`dehydrateTurnState()`、`getTurnPhaseCategory()` 与 `getVisibleSteps()` 过滤，同步侧边任务看板与 12 态 LT 状态机遥测。
+ * Vue 3 无头工作台组合式适配器：
+ * 以 `sessionState` 与 `clientRef` 为单一事实源，全部视图字段纯 `computed` 派生，
+ * 复用 `ConversationSessionController` 与 `TaskBoardController` 原生能力，零手工代理壳与静默吞错。
  */
-export function useAgentWorkbench() {
-  const backendMode = ref<"mock" | "remote">("mock");
-  const remoteBaseUrl = ref<string>("http://127.0.0.1:8000");
-  const conversationUid = ref<string>("conv_demo_1");
-  const conversations = ref<ConversationSummary[]>([]);
-  const historyTurns = ref<SessionTurnItem[]>([]);
+export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
+  const backendMode = ref<"mock" | "remote">(options.initialMode ?? "mock");
+  const remoteBaseUrl = ref<string>(options.initialBaseUrl ?? "http://127.0.0.1:8000");
   const turnAudits = ref<TurnAuditRecord[]>([]);
   const toolAudits = ref<ToolAuditRecord[]>([]);
   const logs = ref<string[]>([]);
   const reconnectEvents = ref<StreamReconnectEvent[]>([]);
-
-  const taskBoardController = new TaskBoardController();
-  const seqStore = new SessionStorageSeqStore("agent_web_demo:");
-
-  const appendLog = (line: string) => {
-    logs.value = [...logs.value.slice(-49), line];
-  };
-
-  const mockFetch = createMockAgentFetch({ onRequestLog: appendLog });
-
-  let clientInstance: AgentClient | null = null;
-  let sessionInstance: ConversationSessionController | null = null;
-  let unsubTurn: (() => void) | null = null;
-  let unsubSession: (() => void) | null = null;
-  let runtimeEpoch = 0;
-  let resumeAbortController: AbortController | null = null;
-
-  const turnState = shallowRef<TurnViewState>(createInitialTurnState());
-  const taskBoardState = shallowRef<TaskBoardState>(taskBoardController.getState());
+  const localError = ref<string | null>(null);
   const activeReaderTask = shallowRef<AsyncTaskRecord | null>(null);
-  const activeFetch = computed<typeof fetch>(() =>
-    backendMode.value === "mock" ? mockFetch : globalThis.fetch.bind(globalThis)
-  );
+  let taskBoardController = new TaskBoardController();
+  const seqStore = new SessionStorageSeqStore("agent_web_demo:");
+  const appendLog = (line: string) => { logs.value = [...logs.value.slice(-49), line]; };
+  const mockFetch = createMockAgentFetch({ onRequestLog: appendLog });
+  const isAbort = (err: unknown): boolean => err instanceof Error && err.name === "AbortError";
+
+  function recordError(err: unknown, context: string): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    localError.value = `${context}：${msg}`;
+    appendLog(`异常 [${context}] ${msg}`);
+  }
 
   const handleReconnect = (ev: StreamReconnectEvent) => {
     reconnectEvents.value = [...reconnectEvents.value, ev];
     appendLog(`客户端自动重连 #${ev.attempt} (携带 ?afterSeq=${ev.afterSeq})`);
   };
 
-  function buildRuntime(): void {
-    runtimeEpoch += 1;
-    resumeAbortController?.abort();
-    resumeAbortController = null;
-    unsubTurn?.();
-    unsubSession?.();
-    sessionInstance?.dispose();
-    taskBoardController.stopAutoRefresh();
-    taskBoardController.bindConversation(conversationUid.value);
-    conversations.value = [];
-    historyTurns.value = [];
+  const buildRuntime = () => {
+    const isMock = backendMode.value === "mock";
+    const client = new AgentClient({
+      baseUrl: isMock ? "" : remoteBaseUrl.value, fetchImpl: isMock ? mockFetch : (options.remoteFetchImpl ?? globalThis.fetch.bind(globalThis)),
+      getHeaders: isMock ? undefined : options.getHeaders, onUnauthorized: isMock ? undefined : options.onUnauthorized,
+      credentials: isMock ? undefined : options.credentials, seqStore, maxRetries: 3, initialBackoffMs: 30,
+    });
+    const session = new ConversationSessionController({
+      client, defaultMode: "assistant", taskBoard: taskBoardController, batchFrames: true, onReconnect: handleReconnect,
+    });
+    return { client, session };
+  };
+
+  let runtimeEpoch = 0;
+  const seed = buildRuntime();
+  let sessionInstance = seed.session;
+  const clientRef = shallowRef<AgentClient>(seed.client);
+  const sessionState = shallowRef<ConversationSessionState>(sessionInstance.getState());
+  const taskBoardState = shallowRef<TaskBoardState>(taskBoardController.getState());
+  let unsubSession = sessionInstance.subscribe((snap) => { sessionState.value = snap; });
+  let unsubTasks = taskBoardController.subscribe((snap) => { taskBoardState.value = snap; });
+
+  const resetLocalRuntimeState = () => {
+    activeReaderTask.value = null;
+    localError.value = null;
     turnAudits.value = [];
     toolAudits.value = [];
     reconnectEvents.value = [];
-
-    clientInstance = new AgentClient({
-      baseUrl: backendMode.value === "mock" ? "" : remoteBaseUrl.value,
-      fetchImpl: backendMode.value === "mock" ? mockFetch : globalThis.fetch.bind(globalThis),
-      seqStore,
-      maxRetries: 3,
-      initialBackoffMs: 30,
-    });
-
-    sessionInstance = new ConversationSessionController({
-      client: clientInstance,
-      defaultMode: "assistant",
-      taskBoard: taskBoardController,
-      batchFrames: true,
-      onReconnect: handleReconnect,
-    });
-
-    turnState.value = sessionInstance.turnController.getState();
-    unsubTurn = sessionInstance.turnController.subscribe((snap) => {
-      turnState.value = snap;
-    });
-    unsubSession = sessionInstance.subscribe((sSnap) => {
-      if (sSnap.conversations.length > 0) {
-        conversations.value = sSnap.conversations;
-      }
-      historyTurns.value = sSnap.turns;
-      if (sSnap.currentConversationUid) {
-        conversationUid.value = sSnap.currentConversationUid;
-      }
-    });
-  }
-
-  buildRuntime();
-
-  watch([backendMode, remoteBaseUrl], () => {
-    buildRuntime();
-    void loadConversations().catch(() => undefined);
-    void refreshAudits().catch(() => undefined);
-  });
-
-  function getClient(): AgentClient {
-    if (!clientInstance) buildRuntime();
-    return clientInstance!;
-  }
-
-  function getSession(): ConversationSessionController {
-    if (!sessionInstance) buildRuntime();
-    return sessionInstance!;
-  }
-
-  const unsubTasks = taskBoardController.subscribe((snap) => {
-    taskBoardState.value = snap;
-  });
-
-  // 稳定代理对象：即使切换 mock/remote 重建 session，组件模板持有的 turnController 引用仍始终有效
-  const turnController = {
-    getState: () => getSession().turnController.getState(),
-    reset: () => getSession().turnController.reset(),
-    hydrate: (snapshot: TurnSnapshot) => getSession().turnController.hydrate(snapshot),
-    toggleThinking: (collapsed?: boolean) => getSession().turnController.toggleThinking(collapsed),
-    toggleStep: (stepId: string, expanded?: boolean) => getSession().turnController.toggleStep(stepId, expanded),
-    setAllStepsExpanded: (expanded: boolean) => getSession().turnController.setAllStepsExpanded(expanded),
-    buildHitlResolution: (
-      optionId: string,
-      approved = true,
-      payload?: Record<string, unknown>,
-      extra?: { action?: HitlAction; customInput?: string | null }
-    ) => getSession().turnController.buildHitlResolution(optionId, approved, payload, extra),
-    buildFormHitlResolution: (
-      values: Record<string, unknown>,
-      selectedOptionIds?: string[],
-      approved?: boolean,
-      extra?: { action?: HitlAction; customInput?: string | null }
-    ) => getSession().turnController.buildFormHitlResolution(values, selectedOptionIds, approved, extra),
   };
-
-  async function loadConversations(): Promise<void> {
-    const epoch = runtimeEpoch;
-    const loaded = await getSession().loadConversations();
-    if (epoch !== runtimeEpoch) return;
-    conversations.value = loaded;
+  /** 切换模式或服务地址时重建运行时并彻底销毁旧会话与任务看板控制器。 */
+  function rebuildRuntime(): void {
+    runtimeEpoch += 1; unsubSession(); unsubTasks();
+    sessionInstance.dispose(); taskBoardController.dispose();
+    resetLocalRuntimeState();
+    taskBoardController = new TaskBoardController();
+    taskBoardState.value = taskBoardController.getState();
+    unsubTasks = taskBoardController.subscribe((snap) => { taskBoardState.value = snap; });
+    const next = buildRuntime();
+    clientRef.value = next.client; sessionInstance = next.session;
+    sessionState.value = sessionInstance.getState();
+    unsubSession = sessionInstance.subscribe((snap) => { sessionState.value = snap; });
   }
 
-  async function refreshAudits(): Promise<void> {
+  /** 统一异步守卫：按代际过滤过期异常并写入可观测错误态，杜绝静默吞错。 */
+  async function runGuarded<T>(label: string, task: () => Promise<T>, fallback: T): Promise<T> {
     const epoch = runtimeEpoch;
-    const client = getClient();
-    const [turns, tools] = await Promise.all([client.listTurnAudits(), client.listToolAudits()]);
-    if (epoch !== runtimeEpoch) return;
-    turnAudits.value = turns;
-    toolAudits.value = tools;
+    try {
+      return await task();
+    } catch (err) {
+      if (epoch === runtimeEpoch && !isAbort(err)) recordError(err, label);
+      return fallback;
+    }
   }
 
-  onMounted(() => {
-    void loadConversations().catch(() => undefined);
-    void refreshAudits().catch(() => undefined);
-  });
-
-  onUnmounted(() => {
-    runtimeEpoch += 1;
-    resumeAbortController?.abort();
-    resumeAbortController = null;
-    unsubTurn?.();
-    unsubSession?.();
-    unsubTasks();
-    sessionInstance?.dispose();
-    taskBoardController.stopAutoRefresh();
-  });
-
-  const isStreaming = computed(() => turnState.value.status === "streaming");
+  const conversations = computed(() => sessionState.value.conversations);
+  const historyTurns = computed(() => sessionState.value.turns);
+  const turnState = computed(() => sessionState.value.activeTurn);
+  const conversationUid = computed(() => sessionState.value.currentConversationUid ?? "conv_demo_1");
+  const isStreaming = computed(() => sessionState.value.streaming);
   const visibleSteps = computed(() => getVisibleSteps(turnState.value));
   const phaseCategory = computed(() => getTurnPhaseCategory(turnState.value.phase));
+  const errorMessage = computed(() => localError.value ?? sessionState.value.error);
+  const turnController = computed(() => { void clientRef.value; return sessionInstance.turnController; });
 
-  async function selectConversation(targetCid: string): Promise<void> {
-    const epoch = runtimeEpoch;
-    resumeAbortController?.abort();
-    conversationUid.value = targetCid;
-    taskBoardController.bindConversation(targetCid);
-    const session = getSession();
-    await session.selectConversation(targetCid);
-    if (epoch !== runtimeEpoch) return;
-    const snap = session.getState();
-    historyTurns.value = snap.turns;
-    const latestAssistantTurn = [...snap.turns]
-      .reverse()
-      .find((t) => t.role === "assistant" && t.view.status !== "idle");
-    if (latestAssistantTurn && !snap.activeRunId) {
-      const dehydrated = dehydrateTurnState(latestAssistantTurn.view);
-      session.turnController.hydrate({
-        ...dehydrated,
-        conversationUid: dehydrated.conversationUid || targetCid,
-      });
-    } else if (!snap.activeRunId) {
-      session.turnController.reset();
-    }
-    await taskBoardController.refresh(getClient(), targetCid).catch(() => undefined);
-    appendLog(`切换会话 ${targetCid} -> 水合 ${historyTurns.value.length} 条历史消息`);
-  }
-
-  async function sendMessage(
-    message: string,
-    hitlResolution?: HitlResolution,
-  ): Promise<void> {
-    const epoch = runtimeEpoch;
-    resumeAbortController?.abort();
-    reconnectEvents.value = [];
-    taskBoardController.bindConversation(conversationUid.value);
-    const session = getSession();
-    const client = getClient();
-    const resolvedCid = await session.sendMessage(message, {
-      mode: "assistant",
-      conversationUid: conversationUid.value,
-      hitlResolution,
+  const loadConversations = () => runGuarded("加载会话列表", () => sessionInstance.loadConversations(), undefined);
+  const refreshAudits = () =>
+    runGuarded("刷新审计台账", async () => {
+      const epoch = runtimeEpoch;
+      const [turns, tools] = await Promise.all([clientRef.value.listTurnAudits(), clientRef.value.listToolAudits()]);
+      if (epoch === runtimeEpoch) { turnAudits.value = turns; toolAudits.value = tools; }
+    }, undefined);
+  const refreshBoard = (epoch: number, cid: string) =>
+    taskBoardController.refresh(clientRef.value, cid).catch((err) => {
+      if (epoch === runtimeEpoch && !isAbort(err)) recordError(err, "刷新任务看板");
     });
-    if (epoch !== runtimeEpoch) {
-      return;
-    }
-    conversationUid.value = resolvedCid || conversationUid.value;
-    taskBoardController.bindConversation(conversationUid.value);
-    await Promise.all([
-      taskBoardController.refresh(client, conversationUid.value).catch(() => undefined),
-      loadConversations().catch(() => undefined),
-      refreshAudits().catch(() => undefined),
-    ]);
-  }
-
-  async function submitHitlForm(
-    values: Record<string, unknown>,
-    action: HitlAction = "confirm",
-    customInput?: string
-  ): Promise<void> {
-    const resolution = turnController.buildFormHitlResolution(
-      values,
-      action === "cancel" ? undefined : [action],
-      action !== "cancel",
-      { action, customInput }
-    );
-    if (!resolution) return;
-    const label =
-      action === "cancel" ? "取消表单操作" : action === "revise" ? `调整方案: ${customInput || "表单修订"}` : "提交结构化表单配置";
-    await sendMessage(label, resolution);
-  }
-
-  async function resumeIfActive(): Promise<string | null> {
+  const syncAfterTurn = async (epoch: number, cid: string) => {
+    if (epoch !== runtimeEpoch) return;
+    await Promise.all([refreshBoard(epoch, cid), loadConversations(), refreshAudits()]);
+  };
+  const selectConversation = (targetCid: string) => {
+    localError.value = null;
+    return runGuarded("切换会话", async () => {
+      const epoch = runtimeEpoch;
+      await sessionInstance.selectConversation(targetCid);
+      if (epoch !== runtimeEpoch) return;
+      await refreshBoard(epoch, targetCid);
+      appendLog(`切换会话 ${targetCid} -> 水合 ${historyTurns.value.length} 条历史消息`);
+    }, undefined);
+  };
+  const deleteConversation = (targetCid: string) =>
+    runGuarded("删除会话", async () => {
+      const epoch = runtimeEpoch;
+      const deleted = await sessionInstance.deleteConversation(targetCid);
+      if (epoch === runtimeEpoch && deleted) appendLog(`已删除会话 ${targetCid}`);
+      return deleted;
+    }, false);
+  const sendMessage = (message: string, hitlResolution?: HitlResolution) => {
+    localError.value = null;
+    reconnectEvents.value = [];
     const epoch = runtimeEpoch;
-    resumeAbortController?.abort();
-    const ac = new AbortController();
-    resumeAbortController = ac;
-    const client = getClient();
-    const session = getSession();
-    taskBoardController.bindConversation(conversationUid.value);
-    taskBoardController.startAutoRefresh(client, { conversationUid: conversationUid.value, intervalMs: 1500 });
-    try {
-      const resumedRunId = await session.turnController.resumeIfActive(client, conversationUid.value, {
-        signal: ac.signal,
-        onReconnect: handleReconnect,
-      });
-      if (ac.signal.aborted || epoch !== runtimeEpoch) {
-        return resumedRunId;
-      }
-      await Promise.all([
-        taskBoardController.refresh(client, conversationUid.value).catch(() => undefined),
-        loadConversations().catch(() => undefined),
-        refreshAudits().catch(() => undefined),
-      ]);
-      const boardTasks = taskBoardController.getState().tasks;
-      if (resumedRunId === null && !boardTasks.some((t) => t.status === "queued" || t.status === "running")) {
-        taskBoardController.stopAutoRefresh();
-      }
-      return resumedRunId;
-    } finally {
-      if (resumeAbortController === ac) {
-        resumeAbortController = null;
-      }
-    }
-  }
+    return runGuarded("发送消息", async () => {
+      const cid = await sessionInstance.sendMessage(message, { mode: "assistant", conversationUid: conversationUid.value, hitlResolution });
+      await syncAfterTurn(epoch, cid || conversationUid.value);
+    }, undefined);
+  };
+  const submitHitlForm = async (values: Record<string, unknown>, action: HitlAction = "confirm", customInput?: string) => {
+    const res = sessionInstance.turnController.buildFormHitlResolution(values, action === "cancel" ? undefined : [action], action !== "cancel", { action, customInput });
+    if (!res) return;
+    const label = action === "cancel" ? "取消表单操作" : action === "revise" ? `调整方案: ${customInput || "表单修订"}` : "提交结构化表单配置";
+    await sendMessage(label, res);
+  };
+  const resumeIfActive = () => {
+    localError.value = null;
+    const epoch = runtimeEpoch;
+    const cid = conversationUid.value;
+    const board = taskBoardController;
+    board.startAutoRefresh(clientRef.value, { conversationUid: cid, intervalMs: 1500 });
+    return runGuarded<string | null>("探测续流", async () => {
+      let failed = false;
+      try { const runId = await sessionInstance.resumeIfActive(cid); await syncAfterTurn(epoch, cid); return runId; }
+      catch (err) { failed = true; throw err; }
+      finally { if (failed || board.getState().activeCount === 0 || epoch !== runtimeEpoch) board.stopAutoRefresh(); }
+    }, null);
+  };
+  const cancelCurrentRun = async () => {
+    if (!(await sessionInstance.cancelActiveRun()) && sessionState.value.error) localError.value = `取消运行：${sessionState.value.error}`;
+  };
+  const cancelTask = (taskUid: string) => runGuarded("取消任务", () => taskBoardController.cancelTask(clientRef.value, taskUid), false);
+  const downloadArtifact = (task: AsyncTaskRecord) =>
+    runGuarded("下载产物", async () => {
+      const blob = await clientRef.value.requestBlob(`/tasks/${encodeURIComponent(task.taskUid)}/artifact/download`);
+      triggerBlobDownload(blob, task.artifact?.filename || `${task.title || task.taskUid}.bin`);
+    }, undefined);
+  const openReportReader = (task: AsyncTaskRecord) => { activeReaderTask.value = task; };
+  const closeReportReader = () => { activeReaderTask.value = null; };
+  const taskBoardRef = computed(() => { void clientRef.value; return taskBoardController; });
 
-  async function cancelCurrentRun(): Promise<void> {
-    resumeAbortController?.abort();
-    await getSession().cancelActiveRun().catch(() => undefined);
-  }
-
-  async function cancelTask(taskUid: string): Promise<void> {
-    await taskBoardController.cancelTask(getClient(), taskUid);
-  }
-
-  function openReportReader(task: AsyncTaskRecord): void {
-    activeReaderTask.value = task;
-  }
-
-  function closeReportReader(): void {
-    activeReaderTask.value = null;
-  }
+  watch([backendMode, remoteBaseUrl], () => { rebuildRuntime(); void loadConversations(); void refreshAudits(); });
+  onMounted(() => { void loadConversations(); void refreshAudits(); });
+  onUnmounted(() => { runtimeEpoch += 1; unsubSession(); unsubTasks(); sessionInstance.dispose(); taskBoardController.dispose(); });
 
   return {
-    backendMode,
-    remoteBaseUrl,
-    conversationUid,
-    conversations,
-    historyTurns,
-    turnAudits,
-    toolAudits,
-    logs,
-    reconnectEvents,
-    turnState,
-    visibleSteps,
-    phaseCategory,
-    taskBoardState,
-    activeReaderTask,
-    activeFetch,
-    isStreaming,
-    turnController,
-    taskBoardController,
-    loadConversations,
-    selectConversation,
-    refreshAudits,
-    sendMessage,
-    submitHitlForm,
-    resumeIfActive,
-    cancelCurrentRun,
-    cancelTask,
-    openReportReader,
-    closeReportReader,
+    backendMode, remoteBaseUrl, conversationUid, conversations, historyTurns, turnAudits, toolAudits,
+    logs, reconnectEvents, turnState, visibleSteps, phaseCategory, errorMessage, taskBoardState,
+    activeReaderTask, isStreaming, client: clientRef, turnController, taskBoardController: taskBoardRef,
+    loadConversations, selectConversation, deleteConversation, refreshAudits, sendMessage,
+    submitHitlForm, resumeIfActive, cancelCurrentRun, cancelTask, downloadArtifact,
+    openReportReader, closeReportReader,
   };
 }

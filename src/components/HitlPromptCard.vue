@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { HitlAction, HitlRequestPayload } from "@tidaltolabs/agent-protocol";
+import type { HitlAction, HitlFormField, HitlRequestPayload } from "@tidaltolabs/agent-protocol";
 import {
   createInitialHitlFormValues,
   getHitlRevisionMeta,
@@ -118,6 +118,16 @@ function applyCustomFieldValue(fieldName: string, isMulti: boolean): void {
   fieldCustomDraft[fieldName] = "";
 }
 
+/** 解析多行文本域行数，优先读取字段 `metadata.rows`，默认 `4` 行。 */
+function resolveTextareaRows(field: HitlFormField): number {
+  const withMeta = field as HitlFormField & { metadata?: Record<string, unknown> };
+  const rawRows = withMeta.metadata?.rows;
+  if (typeof rawRows === "number" && Number.isFinite(rawRows) && rawRows >= 1) {
+    return Math.min(20, Math.round(rawRows));
+  }
+  return 4;
+}
+
 function submitDynamicForm(action: HitlActionKind = "confirm"): void {
   if (isLocked.value) return;
   const trimmed = customInput.value.trim();
@@ -207,12 +217,15 @@ function submitCustomOption(): void {
       <div class="hitl-header-row">
         <div class="hitl-badge">人机协同确认（{{ badgeText }}）</div>
         <span
-          v-if="revMeta.roundNum > 1 || isFormMode || revMeta.revisionsExhausted"
+          v-if="revMeta.roundNum > 1 || isFormMode || revMeta.revisionsExhausted || revMeta.maxRevisions === 0"
           class="hitl-round-badge"
           data-testid="hitl-round-badge"
         >
-          第 {{ revMeta.roundNum }} / {{ Math.max(revMeta.roundNum, revMeta.maxRevisions || 1) }} 轮
-          <template v-if="revMeta.revisionsExhausted">（已达修订上限，请直接确认或取消）</template>
+          <template v-if="revMeta.maxRevisions === 0">单轮确认（不可修订，请直接确认或取消）</template>
+          <template v-else>
+            第 {{ revMeta.roundNum }} / {{ Math.max(revMeta.roundNum, revMeta.maxRevisions) }} 轮
+            <template v-if="revMeta.revisionsExhausted">（已达修订上限，请直接确认或取消）</template>
+          </template>
         </span>
       </div>
       <p class="hitl-prompt">{{ request.prompt }}</p>
@@ -301,9 +314,9 @@ function submitCustomOption(): void {
           </label>
 
           <textarea
-            v-else-if="field.fieldType === 'textarea' || field.name === 'locked_outline' || field.name === 'topic'"
+            v-else-if="field.fieldType === 'textarea'"
             v-model="formValues[field.name] as string"
-            :rows="field.name === 'locked_outline' ? 6 : 3"
+            :rows="resolveTextareaRows(field)"
             class="hitl-input hitl-textarea"
             :disabled="isLocked"
             :placeholder="field.placeholder ?? undefined"

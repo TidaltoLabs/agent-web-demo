@@ -1,45 +1,78 @@
 <script setup lang="ts">
-import { ref } from "vue";
 import type { HitlAction } from "@tidaltolabs/agent-protocol";
-import { useAgentWorkbench } from "../composables/useAgentWorkbench.js";
+import { isHitlTurnResolved } from "@tidaltolabs/agent-state";
+import { computed, ref } from "vue";
+import { useAgentWorkbench, type UseAgentWorkbenchOptions } from "../composables/useAgentWorkbench.js";
 import { DEMO_SCENARIOS, type DemoScenarioMeta } from "../mock/mockFetch.js";
 import AsyncTaskPanel from "./AsyncTaskPanel.vue";
 import AuditObserverPanel from "./AuditObserverPanel.vue";
-import HitlPromptCard from "./HitlPromptCard.vue";
 import ReportReaderDrawer from "./ReportReaderDrawer.vue";
-import StepTimeline from "./StepTimeline.vue";
-import StreamingMarkdownView from "./StreamingMarkdownView.vue";
-import ThinkingCard from "./ThinkingCard.vue";
+import TurnMessageCard from "./TurnMessageCard.vue";
+
+const props = defineProps<{
+  workbenchOptions?: UseAgentWorkbenchOptions;
+}>();
 
 const {
   backendMode,
   remoteBaseUrl,
   conversationUid,
   conversations,
+  historyTurns,
   turnAudits,
   toolAudits,
   logs,
   reconnectEvents,
   turnState,
-  visibleSteps,
   phaseCategory,
+  errorMessage,
   taskBoardState,
   activeReaderTask,
-  activeFetch,
+  client,
   isStreaming,
   turnController,
   selectConversation,
+  deleteConversation,
   refreshAudits,
   sendMessage,
   submitHitlForm,
   resumeIfActive,
   cancelCurrentRun,
   cancelTask,
+  downloadArtifact,
   openReportReader,
   closeReportReader,
-} = useAgentWorkbench();
+} = useAgentWorkbench(props.workbenchOptions);
 
 const promptInput = ref<string>(DEMO_SCENARIOS[0]?.defaultPrompt ?? "");
+
+/** 过滤掉与当前活跃轮次 `runId` 重合的末条助手历史记录，避免双渲染。 */
+const visibleHistoryTurns = computed(() => {
+  const turns = historyTurns.value;
+  if (turns.length === 0) return turns;
+  const activeRunId = turnState.value.runId;
+  const lastIdx = turns.length - 1;
+  const last = turns[lastIdx];
+  if (activeRunId && last && last.role === "assistant" && last.view.runId === activeRunId) {
+    return turns.slice(0, lastIdx);
+  }
+  return turns;
+});
+
+const hitlResolutionCheckList = computed(() =>
+  historyTurns.value.map((item) => ({
+    role: item.role,
+    status: item.view.status,
+    pendingHitl: item.view.pendingHitl,
+    tasks: item.view.tasks,
+    cleanContent: item.view.cleanContent,
+    content: item.view.content,
+  }))
+);
+
+function isHistoryHitlDone(index: number): boolean {
+  return isHitlTurnResolved(hitlResolutionCheckList.value, index);
+}
 
 async function runScenario(sc: DemoScenarioMeta): Promise<void> {
   promptInput.value = sc.defaultPrompt;
@@ -58,7 +91,7 @@ async function handleHitlResolve(
   action?: HitlAction,
   customInput?: string
 ): Promise<void> {
-  const resolution = turnController.buildHitlResolution(
+  const resolution = turnController.value.buildHitlResolution(
     optionId,
     approved,
     undefined,
@@ -83,7 +116,7 @@ async function handleHitlMultiResolve(
   action?: HitlAction,
   customInput?: string
 ): Promise<void> {
-  const resolution = turnController.buildFormHitlResolution(
+  const resolution = turnController.value.buildFormHitlResolution(
     {},
     optionIds,
     approved,
@@ -121,19 +154,33 @@ async function handleHitlMultiResolve(
 
     <section v-if="conversations.length > 0" class="conv-bar">
       <span class="conv-bar-label">会话历史/快照：</span>
-      <button
-        v-for="c in conversations"
-        :key="c.conversationUid"
-        type="button"
-        class="conv-tab"
-        :class="{ active: c.conversationUid === conversationUid }"
-        data-testid="conv-tab"
-        :data-conv-id="c.conversationUid"
-        @click="selectConversation(c.conversationUid)"
-      >
-        {{ c.title }}
-      </button>
+      <div v-for="c in conversations" :key="c.conversationUid" class="conv-tab-group">
+        <button
+          type="button"
+          class="conv-tab"
+          :class="{ active: c.conversationUid === conversationUid }"
+          data-testid="conv-tab"
+          :data-conv-id="c.conversationUid"
+          @click="selectConversation(c.conversationUid)"
+        >
+          {{ c.title }}
+        </button>
+        <button
+          type="button"
+          class="conv-delete-btn"
+          data-testid="conv-delete-btn"
+          :data-conv-id="c.conversationUid"
+          :title="`删除会话 ${c.title}`"
+          @click.stop="deleteConversation(c.conversationUid)"
+        >
+          ×
+        </button>
+      </div>
     </section>
+
+    <div v-if="errorMessage" class="workbench-error-banner" data-testid="workbench-error-banner">
+      {{ errorMessage }}
+    </div>
 
     <section class="scenarios">
       <button
@@ -151,35 +198,31 @@ async function handleHitlMultiResolve(
 
     <main class="main-grid">
       <section class="chat-col">
-        <ThinkingCard
-          :thinking="turnState.thinking"
-          @toggle="turnController.toggleThinking()"
-        />
+        <div class="conversation-thread" data-testid="conversation-thread">
+          <TurnMessageCard
+            v-for="(item, idx) in visibleHistoryTurns"
+            :key="item.id"
+            :role="item.role"
+            :user-text="item.text"
+            :view="item.view"
+            :is-active="false"
+            :is-streaming="false"
+            :hitl-resolved="isHistoryHitlDone(idx)"
+          />
 
-        <StepTimeline
-          :steps="visibleSteps"
-          @toggle-step="(id) => turnController.toggleStep(id)"
-          @expand-all="(exp) => turnController.setAllStepsExpanded(exp)"
-        />
-
-        <HitlPromptCard
-          v-if="turnState.pendingHitl && turnState.status === 'awaiting_hitl'"
-          :request="turnState.pendingHitl"
-          @resolve="handleHitlResolve"
-          @resolve-multi="handleHitlMultiResolve"
-          @resolve-form="handleHitlFormResolve"
-        />
-
-        <StreamingMarkdownView
-          :content="isStreaming ? turnState.content : (turnState.cleanContent || turnState.content)"
-          :is-streaming="isStreaming"
-          :charts-by-id="turnState.chartsById"
-          :custom-artifacts-by-id="turnState.customArtifactsById"
-          :evidence-tables="turnState.evidenceTables"
-        />
-
-        <div v-if="turnState.error" class="error-box">
-          错误 {{ turnState.error.errorCode }}：{{ turnState.error.message }}
+          <TurnMessageCard
+            v-if="turnState.status !== 'idle' || isStreaming"
+            role="assistant"
+            :view="turnState"
+            :is-active="true"
+            :is-streaming="isStreaming"
+            @toggle-thinking="turnController.toggleThinking()"
+            @toggle-step="(id) => turnController.toggleStep(id)"
+            @expand-all-steps="(exp) => turnController.setAllStepsExpanded(exp)"
+            @hitl-resolve="handleHitlResolve"
+            @hitl-resolve-multi="handleHitlMultiResolve"
+            @hitl-resolve-form="handleHitlFormResolve"
+          />
         </div>
 
         <form class="composer" @submit.prevent="handleSend">
@@ -194,6 +237,7 @@ async function handleHitlMultiResolve(
           :board="taskBoardState"
           @cancel-task="cancelTask"
           @open-reader="openReportReader"
+          @download-artifact="downloadArtifact"
         />
 
         <AuditObserverPanel
@@ -214,8 +258,7 @@ async function handleHitlMultiResolve(
     <ReportReaderDrawer
       :open="activeReaderTask !== null"
       :task="activeReaderTask"
-      :fetch-impl="activeFetch"
-      :base-url="backendMode === 'mock' ? '' : remoteBaseUrl"
+      :client="client"
       @close="closeReportReader"
     />
   </div>
@@ -264,6 +307,11 @@ async function handleHitlMultiResolve(
   color: #475569;
   font-weight: 600;
 }
+.conv-tab-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
 .conv-tab {
   padding: 4px 10px;
   border: 1px solid #cbd5e1;
@@ -277,6 +325,36 @@ async function handleHitlMultiResolve(
   border-color: #2563eb;
   color: #1d4ed8;
   font-weight: 600;
+}
+.conv-delete-btn {
+  width: 20px;
+  height: 20px;
+  line-height: 18px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #fff;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 12px;
+}
+.conv-delete-btn:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+}
+.workbench-error-banner {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 13px;
+}
+.conversation-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 .scenarios {
   display: grid;

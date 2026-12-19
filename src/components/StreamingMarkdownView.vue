@@ -14,6 +14,7 @@ import {
 } from "@tidaltolabs/markdown-stream";
 import { exportTableData, exportTableSegment } from "@tidaltolabs/table-export";
 import { computed } from "vue";
+import { sanitizeSafeUrl } from "../utils/htmlSanitizer.js";
 
 const props = withDefaults(
   defineProps<{
@@ -69,12 +70,31 @@ function toRowCells(tbl: EvidenceTableView, row: unknown): unknown[] {
   return [row];
 }
 
+/** 安全读取证据表元信息中的作用域展示名（优先 `metadata.scopeName`，回退 `metadata.scopeCode`）。 */
+function getTableScopeLabel(tbl: EvidenceTableView): string | null {
+  const meta = tbl.metadata;
+  if (!meta) return null;
+  const scopeName = typeof meta.scopeName === "string" ? meta.scopeName.trim() : "";
+  if (scopeName) return scopeName;
+  const scopeCode = typeof meta.scopeCode === "string" ? meta.scopeCode.trim() : "";
+  return scopeCode || null;
+}
+
+/** 复核行内链接地址安全性，拒绝危险协议。 */
+function isSafeHref(href: string | null | undefined): boolean {
+  return Boolean(href && sanitizeSafeUrl(href, "link"));
+}
+
+function getSafeHref(href: string | null | undefined): string {
+  return sanitizeSafeUrl(href ?? "", "link");
+}
+
 function handleExportTable(tbl: EvidenceTableView, format: "csv" | "xlsx"): void {
   const rowsAsArrays = tbl.rows.map((r) => toRowCells(tbl, r));
   exportTableData({
     format,
     filename: tbl.title || tbl.tableId,
-    sheetName: tbl.scopeName ?? tbl.scopeCode ?? "证据明细",
+    sheetName: getTableScopeLabel(tbl) ?? "证据明细",
     headers: tbl.columns,
     rows: rowsAsArrays,
   });
@@ -190,7 +210,12 @@ function renderInlineTokens(source: string): InlineToken[] {
             <em v-else-if="tok.type === 'italic'">{{ tok.text }}</em>
             <code v-else-if="tok.type === 'code'">{{ tok.text }}</code>
             <del v-else-if="tok.type === 'strike'">{{ tok.text }}</del>
-            <a v-else-if="tok.type === 'link' && tok.href" :href="tok.href" target="_blank" rel="noopener">{{ tok.text }}</a>
+            <a
+              v-else-if="tok.type === 'link' && isSafeHref(tok.href)"
+              :href="getSafeHref(tok.href)"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ tok.text }}</a>
             <template v-else>{{ tok.text }}</template>
           </template>
         </div>
@@ -201,8 +226,8 @@ function renderInlineTokens(source: string): InlineToken[] {
       <div class="tbl-header">
         <div class="tbl-title">
           {{ tbl.title }}（共 {{ tbl.totalRows }} 行）
-          <span v-if="tbl.scopeName || tbl.scopeCode" class="scope-tag">
-            {{ tbl.scopeName ?? tbl.scopeCode }}
+          <span v-if="getTableScopeLabel(tbl)" class="scope-tag">
+            {{ getTableScopeLabel(tbl) }}
           </span>
         </div>
         <div class="tbl-actions">

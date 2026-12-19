@@ -61,17 +61,18 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     await hitlCard.get('[data-testid="hitl-custom-input"]').setValue("改为每 2 小时执行");
     await hitlCard.get('[data-testid="hitl-custom-submit"]').trigger("click");
     await waitForSettled();
-    expect(wrapper.get('[data-testid="hitl-card"]').text()).toContain("改为每 2 小时执行");
+    const activeHitlCard = wrapper.get('[data-testid="active-turn-card"] [data-testid="hitl-card"]');
+    expect(activeHitlCard.text()).toContain("改为每 2 小时执行");
 
     // 批准执行
-    await wrapper.get('[data-testid="hitl-card"] [data-option-id="approve"]').trigger("click");
+    await activeHitlCard.get('[data-option-id="approve"]').trigger("click");
     await waitForSettled();
     expect(wrapper.text()).toContain("已获审批，成功创建定时任务");
 
     // 再次发起并点击「拒绝取消」验证不会误创建任务
     await wrapper.get('[data-scenario-id="hitl_approval"]').trigger("click");
     await waitForSettled();
-    await wrapper.get('[data-testid="hitl-card"] [data-option-id="reject"]').trigger("click");
+    await wrapper.get('[data-testid="active-turn-card"] [data-testid="hitl-card"] [data-option-id="reject"]').trigger("click");
     await waitForSettled();
     expect(wrapper.text()).toContain("已拒绝并取消创建定时任务");
   });
@@ -122,12 +123,14 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
           {
             tableId: "t1",
             title: "厂区明细",
-            scopeCode: "org.oil1",
-            scopeName: "第一采油厂域",
             columns: ["厂区", "产量"],
             rows: [["一厂", 100]],
             totalRows: 1,
             truncated: false,
+            metadata: {
+              scopeCode: "org.oil1",
+              scopeName: "第一采油厂域",
+            },
           },
         ],
       },
@@ -168,12 +171,13 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     await form.get('[data-testid="hitl-form-revise"]').trigger("click");
     await waitForSettled();
 
-    expect(wrapper.get('[data-testid="hitl-card"]').text()).toContain("仅工作时间告警");
+    const activeHitl2 = wrapper.get('[data-testid="active-turn-card"] [data-testid="hitl-card"]');
+    expect(activeHitl2.text()).toContain("仅工作时间告警");
     // 第 2 轮已达修订上限（revisionsExhausted=true），隐藏「按意见调整」按钮
-    expect(wrapper.find('[data-testid="hitl-form-revise"]').exists()).toBe(false);
+    expect(activeHitl2.find('[data-testid="hitl-form-revise"]').exists()).toBe(false);
 
     // 第 2 轮直接确认提交，执行策略保存且保留第 1 轮 notifyOnWarn=true 状态
-    const form2 = wrapper.get('[data-testid="hitl-form"]');
+    const form2 = activeHitl2.get('[data-testid="hitl-form"]');
     await form2.trigger("submit.prevent");
     await waitForSettled();
 
@@ -186,7 +190,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     // 再次打开表单并点击「取消」，验证安全中止
     await wrapper.get('[data-scenario-id="hitl_form"]').trigger("click");
     await waitForSettled();
-    await wrapper.get('[data-testid="hitl-form-cancel"]').trigger("click");
+    await wrapper.get('[data-testid="active-turn-card"] [data-testid="hitl-form-cancel"]').trigger("click");
     await waitForSettled();
     expect(wrapper.text()).toContain("已取消本次告警策略配置");
   });
@@ -202,47 +206,54 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(auditPanel.text()).toContain("drop_warehouse_table");
     expect(auditPanel.text()).toContain("blocked");
 
-    // 切换至历史快照示例会话，验证图表与自定义交付物一键水合恢复
+    // 切换至历史快照示例会话，验证 2 轮历史快照无损渲染（首轮 KPI/图表 + 次轮追问与证据表）
     await wrapper.get('[data-conv-id="conv_hist_snapshot"]').trigger("click");
     await waitForSettled();
 
     expect(wrapper.get('[data-testid="custom-artifact-card"][data-artifact-id="kpi_hist"]').text()).toContain("99.98%");
     expect(wrapper.get('[data-chart-id="hist_latency"]').text()).toContain("近 7 日网关 P95 响应延迟");
+    expect(wrapper.get('[data-testid="evidence-table"]').text()).toContain("平台稳定性域");
+    expect(wrapper.findAll('[data-testid="user-message-bubble"]')).toHaveLength(2);
+    expect(wrapper.findAll('[data-testid="history-turn-card"]').length).toBeGreaterThanOrEqual(1);
   });
 
-  it("自动过滤隐藏元工具，支持 LT 12 态实时跃迁轨及 synthesis/重试/脱敏/重置展示", async () => {
+  it("自动过滤隐藏元工具，支持 LT 12 态实时跃迁轨及 synthesis/重试/脱敏/重置/熔断 failed 展示", async () => {
     const wrapper = mount(AgentWorkbench);
 
-    // 验证 hidden/isMeta 探测步已被 getVisibleSteps 过滤且 Subagent 明细完整
+    // 验证 hidden/isMeta 探测步已被 getVisibleSteps 过滤、Subagent 明细及证据表 metadata 完整
     await wrapper.get('[data-scenario-id="tools_subagent_chart"]').trigger("click");
     await waitForSettled();
     expect(wrapper.find('[data-step-id="st_meta_hidden"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("query_product_revenue");
     expect(wrapper.text()).toContain("64ms");
+    expect(wrapper.get('[data-testid="evidence-table"]').text()).toContain("Q4 营收核算域");
 
-    // 演练 12 态 LT 跃迁与韧性场景（warn / retries / masked / content_reset / synthesis）
+    // 演练 12 态 LT 跃迁与韧性场景（warn / retries / masked / content_reset / synthesis / circuit_breaker -> failed）
     await wrapper.get('[data-scenario-id="lt_resilience_synthesis"]').trigger("click");
     await waitForSettled();
 
-    expect(wrapper.get('[data-testid="topbar-lt-phase"]').text()).toBe("done");
+    expect(wrapper.get('[data-testid="topbar-lt-phase"]').text()).toBe("failed");
     expect(wrapper.find('[data-step-id="st_meta_probe"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="step-masked-badge"]').text()).toContain("已脱敏");
     expect(wrapper.get('[data-testid="step-retry-badge"]').text()).toContain("重试 1 次");
     expect(wrapper.get('[data-step-id="st_resilient_sql"] .status-pill').text()).toBe("警告");
+    expect(wrapper.get('[data-testid="turn-error-banner"]').text()).toContain("circuit_breaker");
     // 旧草稿已被 content_reset 清除，保留降级 synthesis 结论
     expect(wrapper.text()).not.toContain("旧草稿内容");
     expect(wrapper.text()).toContain("降级综合收口");
 
-    // 切换至 LT 跃迁轨页签，核验 synthesis 状态跃迁记录完整落盘展示
+    // 切换至 LT 跃迁轨页签，核验 synthesis 与 failed 状态跃迁记录完整落盘展示
     await wrapper.get('[data-testid="audit-tab-lt"]').trigger("click");
     const ltPanelText = wrapper.get('[data-testid="lt-transition-list"]').text();
     expect(ltPanelText).toContain("act_tools -> synthesis");
     expect(ltPanelText).toContain("synthesis -> finalize");
-    expect(ltPanelText).toContain("finalize -> done");
+    expect(ltPanelText).toContain("finalize -> failed");
 
-    // 核验 mock 真实解析了 done/step_end 写入轮次与工具双审计台账（非零 token/耗时 + masked + retryCount）
+    // 核验 mock 真实解析了 done/step_end 写入轮次与工具双审计台账（circuit_breaker 记 failed）
     await wrapper.get('[data-testid="audit-tab-turns"]').trigger("click");
-    expect(wrapper.get('[data-testid="audit-observer-panel"]').text()).toContain("100ms · 178 tok");
+    const turnsPanel = wrapper.get('[data-testid="audit-observer-panel"]');
+    expect(turnsPanel.text()).toContain("100ms · 178 tok");
+    expect(turnsPanel.text()).toContain("failed");
     await wrapper.get('[data-testid="audit-tab-tools"]').trigger("click");
     expect(wrapper.get('[data-testid="audit-observer-panel"]').text()).toContain("query_sensitive_ledger");
   });
@@ -339,6 +350,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
         const turnsData = (await turnsRes.json()) as Array<Record<string, unknown>>;
         const latestTurn = turnsData[0]!;
         expect(latestTurn.finishReason).toBe("circuit_breaker");
+        expect(latestTurn.status).toBe("failed");
         expect(latestTurn.promptTokens).toBe(110);
         expect(latestTurn.completionTokens).toBe(68);
         expect(latestTurn.totalTokens).toBe(178);
@@ -460,10 +472,18 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       })
     ).json();
     await mFetch(`http://mock.local/runs/${runStart.runId}/cancel`, { method: "POST" });
+    const streamCancelledResp = await mFetch(`http://mock.local/runs/${runStart.runId}/stream?afterSeq=0`);
+    await streamCancelledResp.text();
     const activeAfterCancel = await (
       await mFetch("http://mock.local/conversations/conv_cancel_test/active-run")
     ).json();
     expect(activeAfterCancel.activeRunId).toBeNull();
+    const auditsAfterCancel = (await (await mFetch("http://mock.local/audits/turns")).json()) as Array<{
+      runId: string;
+      status: string;
+    }>;
+    const cancelledTurnAudit = auditsAfterCancel.find((a) => a.runId === runStart.runId);
+    expect(cancelledTurnAudit?.status).not.toBe("succeeded");
   });
 
   it("M19: 支持 HitlPromptCard 已解决折叠态/修订上限防死锁/数值消毒与 ReportReaderDrawer 在线阅读与竞态丢弃", async () => {
@@ -480,7 +500,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
           prompt: "确认导出配置",
           options: [{ id: "confirm", label: "确认" }],
           fields: [
-            { name: "locked_outline", label: "大纲", fieldType: "text", required: true },
+            { name: "locked_outline", label: "大纲", fieldType: "textarea", required: true },
             { name: "limitRows", label: "行数", fieldType: "number", required: true },
           ],
           initialValues: { locked_outline: "1. A\n2. B", draftId: "injected_evil" },
@@ -510,7 +530,7 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
             { id: "cancel", label: "取消" },
           ],
           fields: [
-            { name: "topic", label: "分析主题", fieldType: "text", required: true },
+            { name: "topic", label: "分析主题", fieldType: "textarea", required: true },
             { name: "limitRows", label: "最大行数", fieldType: "number", required: true },
           ],
           initialValues: { topic: "华东经营复盘", roundNum: 99, draftId: "bad_draft" },
@@ -573,11 +593,12 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
       return new Response("not found", { status: 404 });
     };
 
+    const raceClient = new AgentClient({ baseUrl: "", fetchImpl: raceFetch });
     const drawerWrapper = mount(ReportReaderDrawer, {
       props: {
         open: true,
         debounceMs: 25,
-        fetchImpl: raceFetch,
+        client: raceClient,
         task: {
           taskUid: "tsk_race_1",
           taskType: "deep_report",
@@ -651,5 +672,117 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     const dlResp = await dlFetch(`http://mock.local/tasks/${listedTasks[0]!.taskUid}/artifact/download`);
     expect(dlResp.status).toBe(200);
     expect(await dlResp.text()).toContain("Mock 产物下载内容");
+  });
+
+  it("M32b: 多轮历史持久化回显、切会话保真、maxRevisions=0 禁修订、删除会话联动与取消运行", async () => {
+    // 1. maxRevisions=0 单轮确认徽标与禁修订验证
+    const oneShot = mount(HitlPromptCard, {
+      props: {
+        request: {
+          requestId: "req_once",
+          kind: "form",
+          prompt: "单轮最终确认",
+          allowCustomInput: true,
+          options: [
+            { id: "confirm", label: "确认" },
+            { id: "revise", label: "修订" },
+            { id: "cancel", label: "取消" },
+          ],
+          fields: [
+            { name: "notes", label: "备注", fieldType: "textarea" },
+          ],
+          metadata: { roundNum: 1, maxRevisions: 0 },
+        },
+      },
+    });
+    expect(oneShot.get('[data-testid="hitl-round-badge"]').text()).toContain("单轮确认（不可修订，请直接确认或取消）");
+    expect(oneShot.find('[data-testid="hitl-form-revise"]').exists()).toBe(false);
+    expect(oneShot.get('[data-field-name="notes"]').attributes("rows")).toBe("4");
+
+    // 2. 多轮对话执行后切换至其他会话再切回，完整回显全部历史轮次且无双渲染
+    const wrapper = mount(AgentWorkbench);
+    await waitForSettled();
+    await wrapper.get('[data-scenario-id="tools_subagent_chart"]').trigger("click");
+    await waitForSettled();
+    await wrapper.get('[data-scenario-id="custom_artifact_card"]').trigger("click");
+    await waitForSettled();
+
+    // 实时会话包含 2 轮提问 + 2 轮回复（历史 1 轮 + 当前活跃 1 轮）
+    expect(wrapper.findAll('[data-testid="user-message-bubble"]')).toHaveLength(2);
+    expect(wrapper.findAll('[data-testid="history-turn-card"]')).toHaveLength(1);
+    expect(wrapper.findAll('[data-testid="active-turn-card"]')).toHaveLength(1);
+
+    // 切换到历史快照会话再切回实时会话，多轮快照 100% 保真恢复
+    await wrapper.get('[data-conv-id="conv_hist_snapshot"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.get('[data-testid="evidence-table"]').text()).toContain("平台稳定性域");
+    await wrapper.get('[data-conv-id="conv_demo_1"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.findAll('[data-testid="user-message-bubble"]')).toHaveLength(2);
+    expect(wrapper.get('[data-chart-id="sales_q4"]').text()).toContain("Q4 各产品线营收对比");
+    expect(wrapper.get('[data-testid="custom-artifact-card"][data-artifact-id="kpi_q4"]').text()).toContain("¥1,240 万");
+
+    // 3. 删除当前激活会话联动清理标签、消息线程与视图状态
+    await wrapper.get('[data-testid="conv-delete-btn"][data-conv-id="conv_demo_1"]').trigger("click");
+    await waitForSettled();
+    expect(wrapper.find('[data-conv-id="conv_demo_1"]').exists()).toBe(false);
+    expect(wrapper.findAll('[data-testid="user-message-bubble"]')).toHaveLength(0);
+    expect(wrapper.get('[data-testid="topbar-lt-phase"]').text()).toBe("idle");
+
+    // 4. 在途流式运行中点击「停止」按钮可中止运行（确定性门控，严禁静默跳过）
+    const baseCancelMock = createMockAgentFetch();
+    const cancelledRunIds: string[] = [];
+    const gatedFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const cancelMatch = /\/runs\/([^/]+)\/cancel$/.exec(url);
+      if (cancelMatch && method === "POST") {
+        cancelledRunIds.push(decodeURIComponent(cancelMatch[1]!));
+        return baseCancelMock(input, init);
+      }
+      if (/\/runs\/[^/]+\/stream/.test(url) && method === "GET") {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'event: run_started\ndata: {"seq":1,"runId":"run_cancel_gate","conversationUid":"conv_demo_1","mode":"assistant"}\n\n'
+              )
+            );
+            const signal = init?.signal;
+            if (signal) {
+              signal.addEventListener("abort", () => {
+                controller.close();
+              });
+            }
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      return baseCancelMock(input, init);
+    };
+
+    const cancelWrapper = mount(AgentWorkbench, {
+      props: {
+        workbenchOptions: {
+          initialMode: "remote",
+          initialBaseUrl: "http://mock.remote",
+          remoteFetchImpl: gatedFetch,
+        },
+      },
+    });
+    await waitForSettled();
+    void cancelWrapper.get('[data-scenario-id="tools_subagent_chart"]').trigger("click");
+    await new Promise((r) => setTimeout(r, 40));
+    await flushPromises();
+    const stopBtn = cancelWrapper.find(".stop-btn");
+    expect(stopBtn.exists()).toBe(true);
+    await stopBtn.trigger("click");
+    await waitForSettled();
+    expect(cancelWrapper.find(".send-btn").exists()).toBe(true);
+    expect(cancelledRunIds.length).toBeGreaterThanOrEqual(1);
   });
 });
