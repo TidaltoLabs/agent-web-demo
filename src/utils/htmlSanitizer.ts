@@ -16,6 +16,7 @@ const DROP_ATTRS = new Set(["srcdoc", "formaction", "style", "srcset", "poster",
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[a-z0-9+/=]+$/i;
 const URL_INVISIBLE_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff]+/g;
 const STYLE_BREAKOUT_RE = /<\s*\/?\s*(?:style|script)\b|\\0{0,4}3c\s*\/?\s*(?:style|script)/gi;
+const SAFE_TAG_NAME_RE = /^[a-z][a-z0-9-]*$/;
 
 function decodeBasicHtmlEntities(raw: string): string {
   return raw
@@ -50,9 +51,14 @@ function sanitizeStyleBlock(css: string): string {
   return stripBreakoutsToFixpoint(css).replaceAll("<", "\\3c ").trim();
 }
 
-/** 转义纯文本中的 HTML 特殊字符。 */
+/** 转义纯文本及 HTML 属性值中的特殊字符。 */
 export function escapeHtml(text: string): string {
-  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 /** 严格协议白名单校验 URL（拦截 `javascript:`、`vbscript:`、危险 `data:` 与反斜杠混合协议相对路径）。 */
@@ -73,7 +79,9 @@ export function sanitizeSafeUrl(raw: string | null | undefined, kind: "link" | "
 /** 清理子树中的高危标签、Raw Text 标签、内联 `on*`/外带欺骗属性及危险 URL 属性。 */
 function cleanSubtree(root: ParentNode): void {
   for (const el of Array.from(root.querySelectorAll("*"))) {
-    if (DROP_TAGS.has(el.tagName.toLowerCase())) {
+    const tag = el.tagName.toLowerCase();
+    // 同步剔除畸形标签名（防部分解析器把 `<</embed>` 解析为非法元素导致差异化解析风险）。
+    if (DROP_TAGS.has(tag) || !SAFE_TAG_NAME_RE.test(tag)) {
       el.remove();
       continue;
     }

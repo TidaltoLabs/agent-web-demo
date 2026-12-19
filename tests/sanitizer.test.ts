@@ -10,7 +10,7 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
   it("暴露严格 CSP <meta> 标签并正确转义 HTML 文本", () => {
     expect(SANDBOX_CSP_META).toContain("default-src 'none'");
     expect(SANDBOX_CSP_META).toContain("Content-Security-Policy");
-    expect(escapeHtml("<script>&\"</script>")).toBe('&lt;script&gt;&amp;"&lt;/script&gt;');
+    expect(escapeHtml("<script>&\"'</script>")).toBe("&lt;script&gt;&amp;&quot;&#39;&lt;/script&gt;");
   });
 
   it("严格清洗实体混淆与控制字符伪协议 URL，拒绝 data:image/svg+xml 与混合反斜杠相对路径", () => {
@@ -92,7 +92,7 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
       delete globalThis.DOMParser;
       const fallback = sanitizeHtmlDocument('<script>alert("x")</script><p>hi</p>');
       expect(fallback.stylesCss).toBe("");
-      expect(fallback.bodyHtml).toBe('&lt;script&gt;alert("x")&lt;/script&gt;&lt;p&gt;hi&lt;/p&gt;');
+      expect(fallback.bodyHtml).toBe("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&lt;p&gt;hi&lt;/p&gt;");
     } finally {
       globalThis.DOMParser = origParser;
     }
