@@ -71,12 +71,19 @@ function getChartMermaidCode(chart: ChartArtifactView | null): string | null {
   return null;
 }
 
-/** 读取图表主题标识（保留 `theme`、`metadata.echartsTheme`、`metadata.theme` 不被丢弃）。 */
+/** 读取图表主题标识（优先顶层 `echartsTheme`，依次回退 `theme`、`metadata.echartsTheme`、`metadata.theme`）。 */
 function getChartTheme(chart: ChartArtifactView | null): string | null {
   if (!chart) return null;
-  if (typeof chart.theme === "string" && chart.theme.trim()) return chart.theme.trim();
-  const metaTheme = chart.metadata?.echartsTheme ?? chart.metadata?.theme;
-  return typeof metaTheme === "string" && metaTheme.trim() ? metaTheme.trim() : null;
+  const candidates = [
+    chart.echartsTheme,
+    chart.theme,
+    chart.metadata?.echartsTheme,
+    chart.metadata?.theme,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw === "string" && raw.trim()) return raw.trim();
+  }
+  return null;
 }
 
 function toRowCells(tbl: EvidenceTableView, row: unknown): unknown[] {

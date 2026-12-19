@@ -185,4 +185,75 @@ describe("remote 模式鉴权与故障注入韧性测试", () => {
     expect(wrapper.get('[data-testid="async-task-panel"]').text()).not.toContain("运行中旧模式任务");
     expect(wrapper.get('[data-testid="async-task-panel"]').text()).toContain("暂无异步后台任务");
   });
+
+  it("M37-Fix: capabilities.features.conversations=false 时跳过 /conversations 并正常发消息", async () => {
+    const requestedPaths: string[] = [];
+    const baseMock = createMockAgentFetch();
+    const statelessFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://mock.remote");
+      requestedPaths.push(`${(init?.method ?? "GET").toUpperCase()} ${url.pathname}`);
+      if (url.pathname === "/capabilities" && (init?.method ?? "GET").toUpperCase() === "GET") {
+        return Response.json({
+          modes: [{ name: "assistant", description: "无表模式" }],
+          features: { conversations: false },
+        });
+      }
+      if (url.pathname.startsWith("/conversations")) {
+        return new Response("no conversations table", { status: 404 });
+      }
+      return baseMock(input, init);
+    };
+
+    const wrapper = mount(AgentWorkbench, {
+      props: {
+        workbenchOptions: {
+          initialMode: "remote",
+          initialBaseUrl: "http://mock.remote",
+          remoteFetchImpl: statelessFetch,
+        },
+      },
+    });
+    await waitForSettled();
+
+    // 初始化阶段已探测 /capabilities 且未发起任何 /conversations 请求
+    expect(requestedPaths.some((p) => p === "GET /capabilities")).toBe(true);
+    expect(requestedPaths.some((p) => p.includes("/conversations"))).toBe(false);
+    expect(wrapper.find('[data-testid="workbench-error-banner"]').exists()).toBe(false);
+
+    // 正常发起消息并完成流式渲染，流结束与 syncAfterTurn 均不访问 /conversations
+    await wrapper.get('[data-scenario-id="tools_subagent_chart"]').trigger("click");
+    await waitForSettled();
+    expect(requestedPaths.some((p) => p.includes("/conversations"))).toBe(false);
+    expect(wrapper.find('[data-testid="workbench-error-banner"]').exists()).toBe(false);
+    expect(wrapper.get('[data-chart-id="sales_q4"]').text()).toContain("Q4 各产品线营收对比");
+  });
+
+  it("M37-Fix: /capabilities 返回 404 时回退默认启用会话列表且不展示错误横幅", async () => {
+    const requestedPaths: string[] = [];
+    const baseMock = createMockAgentFetch();
+    const legacyFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url, "http://mock.remote");
+      requestedPaths.push(`${(init?.method ?? "GET").toUpperCase()} ${url.pathname}`);
+      if (url.pathname === "/capabilities") {
+        return new Response("not found", { status: 404 });
+      }
+      return baseMock(input, init);
+    };
+
+    const wrapper = mount(AgentWorkbench, {
+      props: {
+        workbenchOptions: {
+          initialMode: "remote",
+          initialBaseUrl: "http://mock.remote",
+          remoteFetchImpl: legacyFetch,
+        },
+      },
+    });
+    await waitForSettled();
+
+    expect(requestedPaths.some((p) => p === "GET /capabilities")).toBe(true);
+    expect(requestedPaths.some((p) => p === "GET /conversations")).toBe(true);
+    expect(wrapper.find('[data-testid="workbench-error-banner"]').exists()).toBe(false);
+    expect(wrapper.find('[data-conv-id="conv_hist_snapshot"]').exists()).toBe(true);
+  });
 });

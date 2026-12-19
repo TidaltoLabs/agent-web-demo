@@ -1014,8 +1014,7 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
       };
       convMessages.push(assistantMsg);
       messagesByConv.set(run.conversationUid, convMessages);
-      conv.messageCount = convMessages.length;
-      conv.updatedAt = ts;
+      conversations.set(run.conversationUid, { ...conv, messageCount: convMessages.length, updatedAt: ts });
     }
 
     if (turnAudits.some((a) => a.runId === run.runId)) {
@@ -1224,8 +1223,7 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
     };
     msgs.push(userMsg);
     messagesByConv.set(conversationUid, msgs);
-    conv.messageCount = msgs.length;
-    conv.updatedAt = new Date().toISOString();
+    conversations.set(conversationUid, { ...conv, messageCount: msgs.length, updatedAt: new Date().toISOString() });
 
     const scenario = detectScenario(body.message ?? "", body.hitlResolution);
     const frames = buildScenarioFrames(scenario, runId, conversationUid, body.hitlResolution);

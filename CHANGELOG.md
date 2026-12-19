@@ -32,6 +32,12 @@
 - **闭合 `P0-F`**：新增 `getArtifactDownloadPath` 优先走真 FastAPI 标准路由 `GET /artifacts/{artifactUid}`（缺失时回退 `/tasks/{taskUid}/artifact/download`）；`ReportReaderDrawer.vue` 在报告预览/分页预览/PDF 导出返 404 时优雅降级为拉取 `/artifacts/{artifactUid}` 原文安全预览并提示；`mockFetch.ts` 补齐 `GET /artifacts/{artifactUid}` 标准路由。
 - **适配 `M35b` 协议/状态升级**：`AuditObserverPanel.vue` 与 `StreamingMarkdownView.vue` 适配 `readonly` / `readonly T[]` 并支持展示 `DoneUsage.reasoningTokens`；图表渲染兼容 Mermaid `diagramCode` 与 `option.code`，并保留 `echartsTheme` / `theme` 不被丢弃。
 
+### Fixed (M37-Fix)
+- **【P1 / MK-3】顶层 `chart.echartsTheme` 优先读取**：`StreamingMarkdownView.vue` 的 `getChartTheme` 调整为按 `chart.echartsTheme` → `chart.theme` → `chart.metadata?.echartsTheme` → `chart.metadata?.theme` 顺序读取非空值，对齐 `mapper.py`、`report/fences.py` 与 `agent-web-core` `ChartArtifactView`。
+- **【P0-G】无表模式能力探测适配**：`useAgentWorkbench.ts` 在 `remote` 模式下先探测 `client.getCapabilities()`（404 或异常时默认启用）；当 `capabilities.features?.conversations === false` 时跳过 `/conversations` 请求并调用 `sessionInstance.setConversationsEnabled(false)`，并在重建运行时时透传 `conversationsEnabled`。
+- **【P2】安全与错误处理加固**：`htmlSanitizer.ts` `DROP_ATTRS` 补齐老式外带属性 `background`；`ReportReaderDrawer.vue` 降级下载原始 PDF 遇非 404 异常时改为记录并展示具体错误横幅（仅 404 归入降级提示）。
+- **适配 `readonly ConversationSummary`**：`mockFetch.ts` 中两处会话计数/更新时间原地赋值改为不可变 `conversations.set(...)` 更新，兼容新版 `agent-client` 类型约束。
+
 ## [1.0.0] - 2026-12-19
 
 - **正式版 GA 发布**：对齐 `@tidaltolabs/agent-*` `^1.0.0` 与全部 `markdown-kit` 依赖 `^0.8.1`，`mockFetch.ts` 示例插件版本升级为 `1.0.0`。

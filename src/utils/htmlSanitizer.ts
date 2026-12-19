@@ -12,7 +12,7 @@ const DROP_TAGS = new Set([
   "textarea", "select", "svg", "math", "template", "base", "meta", "link", "frameset", "frame",
   "noembed", "noframes", "noscript", "xmp", "plaintext", "title",
 ]);
-const DROP_ATTRS = new Set(["srcdoc", "formaction", "style", "srcset", "poster", "ping", "xlink:href", "action", "data"]);
+const DROP_ATTRS = new Set(["srcdoc", "formaction", "style", "srcset", "poster", "ping", "xlink:href", "action", "data", "background"]);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[a-z0-9+/=]+$/i;
 const URL_INVISIBLE_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff]+/g;
 const STYLE_BREAKOUT_RE = /<\s*\/?\s*(?:style|script)\b|\\0{0,4}3c\s*\/?\s*(?:style|script)/gi;

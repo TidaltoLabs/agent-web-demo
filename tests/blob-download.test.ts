@@ -236,4 +236,75 @@ describe("真 Blob 下载与 401 单飞刷新链路测试", () => {
     await wrapper.get('[data-testid="download-artifact-btn"]').trigger("click");
     expect(wrapper.emitted("downloadArtifact")?.[0]?.[0]).toEqual(SAMPLE_TASK);
   });
+
+  it("M37-Fix: PDF 导出 404 后降级下载原始 PDF 遇 500 展示错误横幅，遇 404 才归入降级提示", async () => {
+    const pdfTask: AsyncTaskRecord = {
+      ...SAMPLE_TASK,
+      taskUid: "tsk_pdf_raw",
+      artifact: {
+        artifactUid: "art_pdf_raw",
+        filename: "Q4报告.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1024,
+        storageKey: "deep_report/art_pdf_raw/Q4报告.pdf",
+      },
+    };
+
+    const serverErrFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/report/preview")) {
+        return Response.json({ title: pdfTask.title, html: "<article>ok</article>" });
+      }
+      if (url.includes("/report/pdf")) {
+        return new Response("not found", { status: 404 });
+      }
+      if (url.includes("/artifacts/art_pdf_raw")) {
+        return new Response(
+          JSON.stringify({ detail: { code: "STORAGE_DOWN", message: "object storage failed" } }),
+          { status: 500, headers: { "Content-Type": "application/json", "X-Error-Code": "STORAGE_DOWN" } }
+        );
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const errWrapper = mount(ReportReaderDrawer, {
+      props: {
+        open: true,
+        task: pdfTask,
+        client: new AgentClient({ baseUrl: "http://mock.local", fetchImpl: serverErrFetch }),
+      },
+    });
+    await flushPromises();
+    await errWrapper.get('[data-testid="reader-export-pdf"]').trigger("click");
+    await flushPromises();
+
+    const errBanner = errWrapper.get('[data-testid="reader-error-banner"]').text();
+    expect(errBanner).toContain("降级下载原始 PDF 失败");
+    expect(errBanner).toContain("HTTP 500");
+    expect(errBanner).toContain("STORAGE_DOWN");
+    expect(errBanner).toContain("object storage failed");
+    expect(errWrapper.find('[data-testid="reader-fallback-banner"]').exists()).toBe(false);
+
+    const notFoundFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/report/preview")) {
+        return Response.json({ title: pdfTask.title, html: "<article>ok</article>" });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const nfWrapper = mount(ReportReaderDrawer, {
+      props: {
+        open: true,
+        task: pdfTask,
+        client: new AgentClient({ baseUrl: "http://mock.local", fetchImpl: notFoundFetch }),
+      },
+    });
+    await flushPromises();
+    await nfWrapper.get('[data-testid="reader-export-pdf"]').trigger("click");
+    await flushPromises();
+
+    expect(nfWrapper.find('[data-testid="reader-error-banner"]').exists()).toBe(false);
+    expect(nfWrapper.get('[data-testid="reader-fallback-banner"]').text()).toContain("HTTP 404");
+  });
 });

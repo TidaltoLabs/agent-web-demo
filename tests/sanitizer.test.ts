@@ -62,6 +62,7 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
     const raw = [
       '<!doctype html><html><head><style>.a{color:#111;} </sty</style>le> .b{content:"<x";}</style></head>',
       '<body><div style="background:url(https://evil.com/p)" data="evil" action="/steal" ping="https://evil.com">安全文本</div>',
+      '<table background="https://evil.com/track.png"><tr><td background="https://evil.com/cell.png">单元格</td></tr></table>',
       '<img src="https://example.com/a.png" srcset="https://evil.com/b.png 2x" poster="https://evil.com/p.png" alt="ok">',
       '<a href="https://example.com" xlink:href="javascript:alert(1)">链</a>',
       "<noembed><img src=x onerror=alert(1)></noembed>",
@@ -78,7 +79,8 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
     expect(doc.stylesCss).not.toContain("<");
     expect(doc.stylesCss).toContain("\\3c ");
     expect(doc.bodyHtml).toContain("<div>安全文本</div>");
-    expect(doc.bodyHtml).not.toMatch(/\s(?:style|srcset|poster|ping|xlink:href|action|data)=/i);
+    expect(doc.bodyHtml).not.toMatch(/\s(?:style|srcset|poster|ping|xlink:href|action|data|background)=/i);
+    expect(doc.bodyHtml).toContain("<td>单元格</td>");
     expect(doc.bodyHtml).not.toMatch(/<(?:noembed|noframes|noscript|xmp|plaintext|title)\b/i);
     expect(doc.bodyHtml).not.toContain("evil_title");
     expect(doc.bodyHtml).not.toContain("raw_tail");

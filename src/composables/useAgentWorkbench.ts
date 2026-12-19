@@ -54,12 +54,19 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
       credentials: isMock ? undefined : options.credentials, seqStore, maxRetries: 3, initialBackoffMs: 30,
     });
     const session = new ConversationSessionController({
-      client, defaultMode: "assistant", taskBoard: taskBoardController, batchFrames: true, onReconnect: handleReconnect,
+      client,
+      defaultMode: "assistant",
+      taskBoard: taskBoardController,
+      batchFrames: true,
+      conversationsEnabled: isMock ? true : conversationsEnabled,
+      onReconnect: handleReconnect,
     });
     return { client, session };
   };
 
   let runtimeEpoch = 0;
+  let conversationsEnabled = true;
+  let capabilitiesPromise: Promise<boolean> | null = null;
   const seed = buildRuntime();
   let sessionInstance = seed.session;
   const clientRef = shallowRef<AgentClient>(seed.client);
@@ -78,8 +85,10 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   /** 切换模式或服务地址时重建运行时并彻底销毁旧会话与任务看板控制器。 */
   function rebuildRuntime(): void {
     runtimeEpoch += 1; unsubSession(); unsubTasks();
+    capabilitiesPromise = null;
     sessionInstance.dispose(); taskBoardController.dispose();
     resetLocalRuntimeState();
+    if (backendMode.value === "mock") conversationsEnabled = true;
     taskBoardController = new TaskBoardController();
     taskBoardState.value = taskBoardController.getState();
     unsubTasks = taskBoardController.subscribe((snap) => { taskBoardState.value = snap; });
@@ -110,7 +119,53 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   const errorMessage = computed(() => localError.value ?? sessionState.value.error);
   const turnController = computed(() => { void clientRef.value; return sessionInstance.turnController; });
 
-  const loadConversations = () => runGuarded("加载会话列表", () => sessionInstance.loadConversations(), undefined);
+  /** remote 模式下探测服务端特性开关，探测失败（如 404）默认启用会话端点。 */
+  async function probeCapabilities(epoch: number): Promise<boolean> {
+    if (backendMode.value === "mock") {
+      conversationsEnabled = true;
+      sessionInstance.setConversationsEnabled(true);
+      return true;
+    }
+    try {
+      const caps = await clientRef.value.getCapabilities();
+      if (epoch !== runtimeEpoch) return conversationsEnabled;
+      const enabled = caps?.features?.conversations !== false;
+      conversationsEnabled = enabled;
+      sessionInstance.setConversationsEnabled(enabled);
+      if (!enabled) appendLog("服务端声明 conversations=false，已启用无表模式并跳过 /conversations 请求");
+      return enabled;
+    } catch (err) {
+      if (epoch !== runtimeEpoch || isAbort(err)) return conversationsEnabled;
+      conversationsEnabled = true;
+      sessionInstance.setConversationsEnabled(true);
+      appendLog(`探测 /capabilities 未成功，默认启用会话端点：${err instanceof Error ? err.message : String(err)}`);
+      return true;
+    }
+  }
+
+  /** 启动运行时初始拉取：remote 模式下先探测能力开关再按需加载会话列表。 */
+  function bootstrapRuntime(): void {
+    const epoch = runtimeEpoch;
+    void refreshAudits();
+    if (backendMode.value === "mock") {
+      conversationsEnabled = true;
+      capabilitiesPromise = null;
+      sessionInstance.setConversationsEnabled(true);
+      void loadConversations();
+      return;
+    }
+    const probe = probeCapabilities(epoch);
+    capabilitiesPromise = probe;
+    void probe.then((enabled) => {
+      if (epoch === runtimeEpoch && capabilitiesPromise === probe) capabilitiesPromise = null;
+      if (epoch === runtimeEpoch && enabled) void loadConversations();
+    });
+  }
+
+  const loadConversations = () => {
+    if (!conversationsEnabled) return Promise.resolve(undefined);
+    return runGuarded("加载会话列表", () => sessionInstance.loadConversations(), undefined);
+  };
   const refreshAudits = () =>
     runGuarded("刷新审计台账", async () => {
       const epoch = runtimeEpoch;
@@ -147,6 +202,10 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
     reconnectEvents.value = [];
     const epoch = runtimeEpoch;
     return runGuarded("发送消息", async () => {
+      if (capabilitiesPromise) {
+        await capabilitiesPromise;
+        if (epoch !== runtimeEpoch) return;
+      }
       const cid = await sessionInstance.sendMessage(message, { mode: "assistant", conversationUid: conversationUid.value, hitlResolution });
       await syncAfterTurn(epoch, cid || conversationUid.value);
     }, undefined);
@@ -184,8 +243,8 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   const closeReportReader = () => { activeReaderTask.value = null; };
   const taskBoardRef = computed(() => { void clientRef.value; return taskBoardController; });
 
-  watch([backendMode, remoteBaseUrl], () => { rebuildRuntime(); void loadConversations(); void refreshAudits(); });
-  onMounted(() => { void loadConversations(); void refreshAudits(); });
+  watch([backendMode, remoteBaseUrl], () => { rebuildRuntime(); bootstrapRuntime(); });
+  onMounted(() => { bootstrapRuntime(); });
   onUnmounted(() => { runtimeEpoch += 1; unsubSession(); unsubTasks(); sessionInstance.dispose(); taskBoardController.dispose(); });
 
   return {

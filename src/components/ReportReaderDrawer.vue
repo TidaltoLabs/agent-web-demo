@@ -276,8 +276,15 @@ async function exportPdf(): Promise<void> {
           exportStatus.value = `已降级下载原始 PDF：${outName}（${blob.size} B）`;
           emit("exported", outName, blob.size);
           return;
-        } catch {
-          // 降级下载失败则回退到下方温和提示
+        } catch (fallbackErr) {
+          if (myExpSeq !== activeExportSeq || ac.signal.aborted) {
+            return;
+          }
+          // 仅降级下载同样返回 404 时归入温和降级提示；非 404 异常明确展示错误信息
+          if (!(fallbackErr instanceof AgentClientError && fallbackErr.status === 404)) {
+            errorMessage.value = formatRequestError(fallbackErr, "降级下载原始 PDF 失败");
+            return;
+          }
         }
       }
       fallbackNotice.value = "当前服务端暂不支持服务端 PDF 导出端点（HTTP 404），请点击「下载原文」获取产物文件。";

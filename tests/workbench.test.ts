@@ -979,4 +979,39 @@ describe("AgentWorkbench Vue 3 交互样板集成测试", () => {
     expect(cancelWrapper.find(".send-btn").exists()).toBe(true);
     expect(cancelledRunIds.length).toBeGreaterThanOrEqual(1);
   });
+
+  it("M37-Fix: 优先渲染顶层 chart.echartsTheme 并在空白时按顺序回退", async () => {
+    const StreamingMarkdownView = (await import("../src/components/StreamingMarkdownView.vue")).default;
+    const mdW = mount(StreamingMarkdownView, {
+      props: {
+        content: "[[chart:top_theme]]\n[[chart:blank_top]]",
+        isStreaming: false,
+        chartsById: {
+          top_theme: {
+            chartId: "top_theme",
+            chartType: "echarts",
+            title: "顶层主题优先",
+            option: { series: [] },
+            echartsTheme: "tidalto-top",
+            theme: "fallback-theme",
+            metadata: { echartsTheme: "meta-echarts-theme", theme: "meta-theme" },
+          },
+          blank_top: {
+            chartId: "blank_top",
+            chartType: "echarts",
+            title: "空白回退",
+            option: { series: [] },
+            echartsTheme: "   ",
+            theme: "fallback-theme",
+            metadata: { echartsTheme: "meta-echarts-theme" },
+          },
+        },
+        evidenceTables: [],
+      },
+    });
+    expect(mdW.get('[data-chart-id="top_theme"]').attributes("data-echarts-theme")).toBe("tidalto-top");
+    expect(mdW.get('[data-chart-id="top_theme"] [data-testid="chart-theme-badge"]').text()).toContain("tidalto-top");
+    expect(mdW.get('[data-chart-id="blank_top"]').attributes("data-echarts-theme")).toBe("fallback-theme");
+    expect(mdW.get('[data-chart-id="blank_top"] [data-testid="chart-theme-badge"]').text()).toContain("fallback-theme");
+  });
 });
