@@ -229,17 +229,7 @@ describe("htmlSanitizer fast-check 属性模糊测试", () => {
         fc.constantFrom<"link" | "image">("link", "image"),
         (rawUrl, kind) => {
           const sanitized = sanitizeSafeUrl(rawUrl, kind);
-          if (sanitized !== "") {
-            const norm = normalizeProtocol(sanitized);
-            expect(norm.startsWith("javascript:")).toBe(false);
-            expect(norm.startsWith("vbscript:")).toBe(false);
-            expect(norm.startsWith("data:text/html")).toBe(false);
-            expect(norm.startsWith("data:image/svg+xml")).toBe(false);
-            expect(norm.startsWith("//")).toBe(false);
-            expect(norm.startsWith("/\\")).toBe(false);
-            expect(norm.startsWith("\\/")).toBe(false);
-            expect(norm.startsWith("\\\\")).toBe(false);
-          }
+          expect(sanitized).toBe("");
         },
       ),
       { numRuns: 200 },

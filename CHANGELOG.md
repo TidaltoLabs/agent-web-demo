@@ -2,6 +2,14 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.1.0-rc.2] - 2026-12-20
+
+### Changed
+- **全生态 `v1.1.0-rc.2` 锁步对齐**：将包版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖声明同步更新为 `^1.1.0-rc.2`，并将 `mockFetch.ts` 示例能力清单版本号对齐至 `1.1.0-rc.2`。
+
+### Test
+- 收紧 `tests/sanitizer.property.test.ts` 中 `dangerousUrlArb` 属性测试断言，直接验证 `sanitizeSafeUrl` 对全部危险混淆 URL 均返回空字符串 `""`（消除 `if (sanitized !== "")` 条件跳过）。
+
 ## [1.1.0-rc.1] - 2026-12-19
 
 ### 破坏性变更
