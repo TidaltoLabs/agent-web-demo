@@ -76,8 +76,20 @@ export function sanitizeSafeUrl(raw: string | null | undefined, kind: "link" | "
   return isSafeRelativeUrl(compact) || /^(?:https?|mailto|tel):/.test(lower) ? compact : "";
 }
 
-/** 清理子树中的高危标签、Raw Text 标签、内联 `on*`/外带欺骗属性及危险 URL 属性。 */
+/** 递归移除注释节点（防 `<?<object >` 等畸形序列被解析为注释后残留危险标签片段）。 */
+function removeCommentNodes(root: Node): void {
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === 8) {
+      child.parentNode?.removeChild(child);
+    } else if (child.hasChildNodes()) {
+      removeCommentNodes(child);
+    }
+  }
+}
+
+/** 清理子树中的高危标签、Raw Text 标签、注释节点、内联 `on*`/外带欺骗属性及危险 URL 属性。 */
 function cleanSubtree(root: ParentNode): void {
+  removeCommentNodes(root as Node);
   for (const el of Array.from(root.querySelectorAll("*"))) {
     const tag = el.tagName.toLowerCase();
     // 同步剔除畸形标签名（防部分解析器把 `<</embed>` 解析为非法元素导致差异化解析风险）。

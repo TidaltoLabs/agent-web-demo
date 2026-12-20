@@ -97,4 +97,17 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
       globalThis.DOMParser = origParser;
     }
   });
+
+  it("剥离 HTML 注释节点，防止 <?<object > 畸形序列残留危险标签片段", () => {
+    const malformed =
+      "<!doctype html><html><head></head><body><?<object ></object><svg onload=alert(1)><script>alert(2)</script></svg></body></html>";
+    const malformedDoc = sanitizeHtmlDocument(malformed);
+    expect(malformedDoc.bodyHtml).not.toContain("<!--");
+    expect(malformedDoc.bodyHtml).not.toMatch(/<\s*(?:script|iframe|object|embed)\b/i);
+
+    const normalComment = "<!doctype html><html><head></head><body><!--<script>x</script>--><p>安全</p></body></html>";
+    const doc = sanitizeHtmlDocument(normalComment);
+    expect(doc.bodyHtml).not.toContain("<!--");
+    expect(doc.bodyHtml).toBe("<p>安全</p>");
+  });
 });
