@@ -1,6 +1,6 @@
 {
   "name": "tidaltolabs-agent-web-demo",
-  "version": "1.1.0",
+  "version": "1.2.0-rc.1",
   "description": "TidaltoLabs Agent Kit Vue 3 参考交互样板工程（SSE 断点续流、事件卡片折叠、HITL 审批与异步任务看板，不发包）",
   "private": true,
   "license": "Apache-2.0",

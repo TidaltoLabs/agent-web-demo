@@ -112,7 +112,9 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   const conversations = computed(() => sessionState.value.conversations);
   const historyTurns = computed(() => sessionState.value.turns);
   const turnState = computed(() => sessionState.value.activeTurn);
-  const conversationUid = computed(() => sessionState.value.currentConversationUid ?? "conv_demo_1");
+  const conversationUid = computed<string | null>(
+    () => sessionState.value.currentConversationUid ?? (backendMode.value === "mock" ? "conv_demo_1" : null)
+  );
   const isStreaming = computed(() => sessionState.value.streaming);
   const visibleSteps = computed(() => getVisibleSteps(turnState.value));
   const phaseCategory = computed(() => getTurnPhaseCategory(turnState.value.phase));
@@ -172,11 +174,11 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
       const [turns, tools] = await Promise.all([clientRef.value.listTurnAudits(), clientRef.value.listToolAudits()]);
       if (epoch === runtimeEpoch) { turnAudits.value = turns; toolAudits.value = tools; }
     }, undefined);
-  const refreshBoard = (epoch: number, cid: string) =>
-    taskBoardController.refresh(clientRef.value, cid).catch((err) => {
+  const refreshBoard = (epoch: number, cid?: string | null) =>
+    taskBoardController.refresh(clientRef.value, cid ?? undefined).catch((err) => {
       if (epoch === runtimeEpoch && !isAbort(err)) recordError(err, "刷新任务看板");
     });
-  const syncAfterTurn = async (epoch: number, cid: string) => {
+  const syncAfterTurn = async (epoch: number, cid?: string | null) => {
     if (epoch !== runtimeEpoch) return;
     await Promise.all([refreshBoard(epoch, cid), loadConversations(), refreshAudits()]);
   };
@@ -206,7 +208,11 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
         await capabilitiesPromise;
         if (epoch !== runtimeEpoch) return;
       }
-      const cid = await sessionInstance.sendMessage(message, { mode: "assistant", conversationUid: conversationUid.value, hitlResolution });
+      const cid = await sessionInstance.sendMessage(message, {
+        mode: "assistant",
+        conversationUid: conversationUid.value ?? undefined,
+        hitlResolution,
+      });
       await syncAfterTurn(epoch, cid || conversationUid.value);
     }, undefined);
   };
@@ -220,7 +226,7 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
   const resumeIfActive = () => {
     localError.value = null;
     const epoch = runtimeEpoch;
-    const cid = conversationUid.value;
+    const cid = conversationUid.value ?? undefined;
     const board = taskBoardController;
     board.startAutoRefresh(clientRef.value, { conversationUid: cid, intervalMs: 1500 });
     return runGuarded<string | null>("探测续流", async () => {
@@ -245,7 +251,15 @@ export function useAgentWorkbench(options: UseAgentWorkbenchOptions = {}) {
 
   watch([backendMode, remoteBaseUrl], () => { rebuildRuntime(); bootstrapRuntime(); });
   onMounted(() => { bootstrapRuntime(); });
-  onUnmounted(() => { runtimeEpoch += 1; unsubSession(); unsubTasks(); sessionInstance.dispose(); taskBoardController.dispose(); });
+  onUnmounted(() => {
+    runtimeEpoch += 1;
+    unsubSession();
+    unsubTasks();
+    sessionInstance.dispose();
+    taskBoardController.dispose();
+    // 显式销毁断点 seq 存储，清理 250ms 节流尾写定时器避免组件卸载后残留
+    seqStore.dispose();
+  });
 
   return {
     backendMode, remoteBaseUrl, conversationUid, conversations, historyTurns, turnAudits, toolAudits,

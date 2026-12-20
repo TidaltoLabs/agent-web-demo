@@ -134,7 +134,7 @@ async function handleHitlMultiResolve(
       <div>
         <h1>TidaltoLabs Agent Kit · Vue 3 样板控制台</h1>
         <small>
-          Session: {{ conversationUid }} ｜ 状态: {{ turnState.status }}
+          Session: {{ conversationUid ?? "待创建" }} ｜ 状态: {{ turnState.status }}
           ｜ LT 阶段: <strong data-testid="topbar-lt-phase">{{ turnState.phase ?? "idle" }}</strong>
           (<span data-testid="topbar-lt-category">{{ phaseCategory }}</span>)
           ｜ lastSeq: {{ turnState.lastSeq }}

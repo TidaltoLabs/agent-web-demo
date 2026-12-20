@@ -2,6 +2,20 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.2.0-rc.1] - 2026-12-20
+
+### Fixed
+- **修复 `R05` 实查 P2-3（`src/composables/useAgentWorkbench.ts`）**：
+  - 在 `onUnmounted` 钩子中显式调用 `seqStore.dispose()`，防止 `SessionStorageSeqStore` 的 250ms 节流尾写定时器在组件卸载后残留。
+  - 移除 `remote` 模式下硬编码的 `currentConversationUid ?? "conv_demo_1"` 兜底：仅 `mock` 模式保留默认 `"conv_demo_1"`，`remote` 模式未选会话时为 `null`（请求时传 `undefined`），交由后端创建真实会话；`AgentWorkbench.vue` 顶栏对应显示 `"待创建"`。
+
+### Changed
+- **预发布版本对齐 `v1.2.0-rc.1`**：将 `package.json` 版本与 `src/mock/mockFetch.ts` 示例能力清单版本更新为 `1.2.0-rc.1`；3 个 `@tidaltolabs/*` 依赖暂保持 `"^1.1.0"`（待发版波 `M43` 统一升至 `"^1.2.0-rc.1"` 并启用 `hydratePersistedTurn` / `toMutableChartOption` 直接导入示范）。本仓保持 `private: true`，不发 npm 包、不打发布 Tag。
+
+### Test
+- 新增 `tests/m42_rc1_demo.test.ts`，覆盖 `useAgentWorkbench` 卸载调用 `seqStore.dispose()`（并清理节流尾写定时器）、`remote` 模式未选会话时不传 `"conv_demo_1"`，以及 `mock` 模式保留默认 `"conv_demo_1"`。
+- 已完成本地 `/tmp/agent-kit-1.2rc1-dist/` 3 个 `1.2.0-rc.1` npm tarball 临时覆盖联调，验证 `pnpm run check` 与 `hydratePersistedTurn` / `toMutableChartOption` / `cloneMutable` 历史 `snake_case` + 旧顶层字段容错水合 smoke 全部通过。
+
 ## [1.1.0] - 2026-12-20
 
 ### 正式版发布（GA）
