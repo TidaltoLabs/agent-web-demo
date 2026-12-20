@@ -2,6 +2,12 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.1.0] - 2026-12-20
+
+### 正式版发布（GA）
+- 经两大真实业务宿主联合验收签字 **`Go for v1.1.0 GA`**，将包版本、`@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖声明及 `mockFetch.ts` 示例能力清单版本号统一更新为 `1.1.0`。
+- 本仓保持 `private: true`，不发 npm 包、不打发布 Tag。
+
 ## [1.1.0-rc.3] - 2026-12-20
 
 ### Changed
