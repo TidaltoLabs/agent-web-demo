@@ -9,14 +9,14 @@ importers:
   .:
     dependencies:
       '@tidaltolabs/agent-client':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^1.1.0-rc.1
+        version: 1.1.0-rc.1
       '@tidaltolabs/agent-protocol':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^1.1.0-rc.1
+        version: 1.1.0-rc.1
       '@tidaltolabs/agent-state':
-        specifier: ^1.0.0
-        version: 1.0.0
+        specifier: ^1.1.0-rc.1
+        version: 1.1.0-rc.1
       '@tidaltolabs/markdown-mermaid':
         specifier: ^0.8.1
         version: 0.8.1
@@ -39,6 +39,9 @@ importers:
       '@vue/test-utils':
         specifier: ^2.4.6
         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@5.9.3))
+      fast-check:
+        specifier: ^4.11.1
+        version: 4.11.1
       happy-dom:
         specifier: ^20.11.0
         version: 20.14.6
@@ -190,16 +193,16 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tidaltolabs/agent-client@1.0.0':
-    resolution: {integrity: sha512-wwTYERwrrVDGj90Xeu0XhdckKxh8IqLDRUVEYC43LksgxCisKsUA263Rn9hqhTlEkKqGUWMqL5lSDWdiwRiGBA==}
+  '@tidaltolabs/agent-client@1.1.0-rc.1':
+    resolution: {integrity: sha512-HP10epLzY1RWcSkBF3eVhzeKcnAJ4PMGdtGEJEDL2Ktc0n4MkQq29JeLrpAaCYVvMDBbFnQJKSeXaBztc4Wrgw==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-protocol@1.0.0':
-    resolution: {integrity: sha512-83+OjcvAHxGY6XAwL1jyHTYV70ARkdfal7Cz07guG+Js5MeqtcC6amZ4nXol5hGKqAucctd0Wn5aOwvAtn1hxg==}
+  '@tidaltolabs/agent-protocol@1.1.0-rc.1':
+    resolution: {integrity: sha512-ZDmKJOgvPih1styOLHn4WOK5qh52zPPN1TPZwToj+MVPiGB7pORko6fsUgvejRIuk7x71HysigZEXrfH7JtiYA==}
     engines: {node: '>=22'}
 
-  '@tidaltolabs/agent-state@1.0.0':
-    resolution: {integrity: sha512-6vFPgxm6jG4xDiswqh4v2rPcOZQxmG3sFMchL2lmM90Fui+uqyjLnbbIQD35/FBz7iCc/Ssn31vku6BvVMwzqQ==}
+  '@tidaltolabs/agent-state@1.1.0-rc.1':
+    resolution: {integrity: sha512-arpuZtwU0Zh4RoI4MDREJz9rFkcVajRcOARXeYVJFqWOAVoQHGwkvHs/baBJu4yAR/qNskCNPZ0tfq9RsIuHyg==}
     engines: {node: '>=22'}
 
   '@tidaltolabs/markdown-mermaid@0.8.1':
@@ -404,6 +407,10 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
+  fast-check@4.11.1:
+    resolution: {integrity: sha512-Kj5b8mS4aSm19XLX0jMewF+uixh57G8Uw2kE5vhjXETUuJzAQ6r3j3c3intUplKjbw4q8nq9UkBHeSHw4gw5tA==}
+    engines: {node: '>=12.17.0'}
+
   fdir@6.5.0:
     resolution: {integrity: sha512-tIbYtZbucOs0BRGqPJkshJUYdL+SDH7dVM8gjy+ERp3WAUjLEFJE+02kanyHtwjWOnwrKYBiwAmM0p4kLJAnXg==}
     engines: {node: '>=12.0.0'}
@@ -573,6 +580,9 @@ packages:
 
   proto-list@1.2.4:
     resolution: {integrity: sha512-vtK/94akxsTMhe0/cbfpR+syPuszcuwhqVjJq26CuNDgFGj682oRBXOP5MJpv2r7JtE8MsiepGIqvvOTBwn2vA==}
+
+  pure-rand@8.4.2:
+    resolution: {integrity: sha512-vvuOGgcuPJAirlHvuQw1TrOiw7ptaIXXmIbNuiNOY6lNGJJH49PQ1Kj4nd783nPdQhQdicgOjVI2yI/9BD6/Ng==}
 
   rolldown@1.4.0:
     resolution: {integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==}
@@ -833,16 +843,16 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tidaltolabs/agent-client@1.0.0':
+  '@tidaltolabs/agent-client@1.1.0-rc.1':
     dependencies:
-      '@tidaltolabs/agent-protocol': 1.0.0
+      '@tidaltolabs/agent-protocol': 1.1.0-rc.1
 
-  '@tidaltolabs/agent-protocol@1.0.0': {}
+  '@tidaltolabs/agent-protocol@1.1.0-rc.1': {}
 
-  '@tidaltolabs/agent-state@1.0.0':
+  '@tidaltolabs/agent-state@1.1.0-rc.1':
     dependencies:
-      '@tidaltolabs/agent-client': 1.0.0
-      '@tidaltolabs/agent-protocol': 1.0.0
+      '@tidaltolabs/agent-client': 1.1.0-rc.1
+      '@tidaltolabs/agent-protocol': 1.1.0-rc.1
 
   '@tidaltolabs/markdown-mermaid@0.8.1': {}
 
@@ -1063,6 +1073,10 @@ snapshots:
 
   expect-type@1.4.0: {}
 
+  fast-check@4.11.1:
+    dependencies:
+      pure-rand: 8.4.2
+
   fdir@6.5.0(picomatch@4.0.7):
     optionalDependencies:
       picomatch: 4.0.7
@@ -1195,6 +1209,8 @@ snapshots:
       source-map-js: 1.3.0
 
   proto-list@1.2.4: {}
+
+  pure-rand@8.4.2: {}
 
   rolldown@1.4.0:
     dependencies:
