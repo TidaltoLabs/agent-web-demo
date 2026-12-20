@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.2.0] - 2026-12-21
+
+### Changed
+- **正式对齐 `agent-kit v1.2.0` GA**：`package.json` 版本、外部 `@tidaltolabs/agent-*` 依赖（`^1.2.0`）与 `src/mock/mockFetch.ts` 示例能力清单版本号同步切换为正式版 `1.2.0`；保持 `private: true`（不打 Tag、不发 npm 包），`markdown-kit` 相关依赖维持 `"^0.8.1"`。
+
 ## [1.2.0-rc.3] - 2026-12-21
 
 ### Changed
