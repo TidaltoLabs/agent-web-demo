@@ -1372,9 +1372,9 @@ export function createMockAgentFetch(options: MockAgentFetchOptions = {}): typeo
       return Response.json({
         modes: [{ name: "assistant", description: "全能演示模式", maxSteps: 12 }],
         capabilities: [
-          { name: "report", version: "1.1.0-rc.2" },
-          { name: "excel", version: "1.1.0-rc.2" },
-          { name: "pdf", version: "1.1.0-rc.2" },
+          { name: "report", version: "1.1.0-rc.3" },
+          { name: "excel", version: "1.1.0-rc.3" },
+          { name: "pdf", version: "1.1.0-rc.3" },
         ],
         features: { auditEnabled: true, streamDirect: true, hitl: true, asyncJobs: true },
       });

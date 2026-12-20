@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.1.0-rc.3] - 2026-12-20
+
+### Changed
+- **全生态 `v1.1.0-rc.3` 锁步对齐**：将包版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖声明同步更新为 `^1.1.0-rc.3`，并将 `mockFetch.ts` 示例能力清单版本号对齐至 `1.1.0-rc.3`。
+
 ## [1.1.0-rc.2] - 2026-12-20
 
 ### Changed
