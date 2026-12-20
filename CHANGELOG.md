@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.2.0-rc.3] - 2026-12-21
+
+### Changed
+- **预发布版本对齐 `v1.2.0-rc.3`**：将 `package.json` 版本与 `src/mock/mockFetch.ts` 示例能力清单版本号同步更新为 `1.2.0-rc.3`；保持 `private: true`，外部 `@tidaltolabs/*` 依赖暂维持 `"^1.2.0-rc.2"`，`markdown-kit` 相关依赖维持 `"^0.8.1"`。
+
 ## [1.2.0-rc.2] - 2026-12-20
 
 ### Changed
