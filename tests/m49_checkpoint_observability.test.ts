@@ -278,7 +278,8 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
   });
 
   it("一键下载 .tar.gz 归档包生成真实 Blob 并触发浏览器下载语义", async () => {
-    vi.useFakeTimers();
+    // 仅接管 setTimeout/clearTimeout，避免阻塞异步 CompressionStream 事件循环，同时确定性验证 1000ms 后 revokeObjectURL
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let capturedBlob: Blob | null = null;
     let capturedFilename = "";
     const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockImplementation((obj) => {
