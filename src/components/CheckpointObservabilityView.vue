@@ -733,20 +733,47 @@ async function handleDownloadArchive(): Promise<void> {
               <div class="inspection-label">patches（{{ selectedInspection.patches.length }}）</div>
               <div
                 v-for="patch in selectedInspection.patches"
-                :key="patch.name"
+                :key="patch.path"
                 class="patch-card"
                 data-testid="inspection-patch-item"
               >
                 <div class="patch-head mono">
-                  <strong>{{ patch.name }}</strong>
-                  <span v-if="patch.path" class="panel-note">{{ patch.path }}</span>
+                  <strong>{{ patch.path }}</strong>
+                  <span v-if="typeof patch.size === 'number'" class="panel-note">{{ patch.size }} B</span>
+                  <span v-if="patch.truncated" class="panel-note">已截断</span>
                 </div>
                 <pre class="inspection-pre">{{ patch.content }}</pre>
               </div>
             </div>
+            <div v-if="selectedInspection.surfaceFiles?.length" class="inspection-section">
+              <div class="inspection-label">surfaceFiles（{{ selectedInspection.surfaceFiles.length }}）</div>
+              <div
+                v-for="file in selectedInspection.surfaceFiles"
+                :key="file.path"
+                class="patch-card"
+                data-testid="inspection-surface-file-item"
+              >
+                <div class="patch-head mono">
+                  <strong>{{ file.path }}</strong>
+                  <span class="panel-note">{{ file.size }} B</span>
+                </div>
+                <pre class="inspection-pre">{{ file.content }}</pre>
+              </div>
+            </div>
             <div v-if="selectedInspection.surfaceDiff" class="inspection-section">
               <div class="inspection-label">surfaceDiff</div>
-              <pre class="inspection-pre" data-testid="inspection-surface-diff">{{ selectedInspection.surfaceDiff }}</pre>
+              <div class="patch-head mono" data-testid="inspection-surface-diff-meta">
+                <span class="panel-note">
+                  {{ selectedInspection.surfaceDiff.hasParent ? "vs parent" : "initial snapshot" }}
+                </span>
+                <span class="panel-note">+{{ selectedInspection.surfaceDiff.added.length }}</span>
+                <span class="panel-note">-{{ selectedInspection.surfaceDiff.removed.length }}</span>
+                <span class="panel-note">~{{ selectedInspection.surfaceDiff.changed.length }}</span>
+              </div>
+              <pre
+                class="inspection-pre"
+                data-testid="inspection-surface-diff"
+              >{{ selectedInspection.surfaceDiff.unifiedDiff || "（无 unifiedDiff 变更）" }}</pre>
             </div>
           </div>
 

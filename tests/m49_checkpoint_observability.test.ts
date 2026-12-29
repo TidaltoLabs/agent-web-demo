@@ -6,11 +6,13 @@ import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
 import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
 import {
   type CanaryRoutingRule,
+  type CheckpointDetailResponse,
   type CheckpointInspectionResponse,
   type CheckpointRecord,
   type CheckpointReviewRequest,
   type CheckpointReviewResponse,
   type CheckpointStatus,
+  DEFAULT_OVERFIT_GAP_THRESHOLD,
   buildConvergenceSeriesLines,
   buildSegmentedSvgPaths,
   detectOverfitWarnings,
@@ -65,6 +67,21 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(segmented.pathD.match(/\bM\b/g)).toHaveLength(2);
     expect(segmented.validPoints.some((p) => p.index === 2)).toBe(false);
 
+    // 验证过拟合默认阈值对齐 agent-web-core（0.15），边界差值 0.10 不应误报、0.24 应告警
+    expect(DEFAULT_OVERFIT_GAP_THRESHOLD).toBe(0.15);
+    const borderlineSeries = normalizeCheckpointSeriesState([
+      {
+        evolveRunId: "evolve_borderline",
+        runtimeKey: "sales_analyst_rt",
+        appVersion: "1.3.0",
+        stage: "eval_gating",
+        diagScore: 0.9,
+        holdoutScore: 0.8,
+        startedAt: "2026-12-29T08:00:00Z",
+      },
+    ]);
+    expect(detectOverfitWarnings(borderlineSeries)).toHaveLength(0);
+
     // 验证过拟合检测识别出 evolve_run_005（diag=0.96, holdout=0.72, gap=0.24）
     const warnings = detectOverfitWarnings(series);
     expect(warnings).toHaveLength(1);
@@ -118,15 +135,57 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
       reviewedByName: res.reviewedByName,
       archiveSha256: res.archiveSha256,
     };
+    const detailSample: CheckpointDetailResponse = {
+      record: {
+        runtimeKey: "sales_analyst_rt",
+        checkpointId: "ckpt-2026-12-004",
+        appVersion: "1.3.0",
+        appBaseCommit: "084dde84",
+        contentSha256: "f14c99a0",
+        status: "eval_passed",
+        origin: "harness2_evolve",
+      },
+      archiveAvailable: true,
+      archiveSha256: "deadbeef",
+      surfaceFileCount: 2,
+      patchCount: 1,
+    };
     const inspectionSample: CheckpointInspectionResponse = {
       checkpointId: "ckpt-2026-12-004",
       runtimeKey: "sales_analyst_rt",
+      patches: [
+        {
+          path: "patches/example.patch",
+          content: "+ line",
+          size: 6,
+          truncated: false,
+        },
+      ],
+      surfaceFiles: [
+        {
+          path: "prompts/system.md",
+          content: "hello",
+          size: 5,
+        },
+      ],
+      surfaceDiff: {
+        hasParent: true,
+        added: [],
+        removed: [],
+        changed: ["prompts/system.md"],
+        unifiedDiff: "@@ -1 +1 @@\n-old\n+new",
+      },
       truncated: true,
     };
     expect(req.forceOverride).toBe(true);
     expect(res.status).toBe("approved");
     expect(rec.archiveSha256).toBe("deadbeef");
+    expect(detailSample.record.checkpointId).toBe("ckpt-2026-12-004");
+    expect(detailSample.archiveAvailable).toBe(true);
+    expect(detailSample.surfaceFileCount).toBe(2);
+    expect(detailSample.patchCount).toBe(1);
     expect(inspectionSample.truncated).toBe(true);
+    expect(inspectionSample.surfaceDiff?.unifiedDiff).toContain("+new");
   });
 
   it("ConvergenceLineChart 正确渲染 null 断点断开的 SVG 路径与过拟合警示", async () => {
@@ -285,7 +344,14 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(wrapper.get('[data-testid="inspection-eval-report"]').text()).toContain("overfitSuspected");
     expect(wrapper.get('[data-testid="inspection-evidence-md"]').text()).toContain("留出集骤降至");
     expect(wrapper.findAll('[data-testid="inspection-patch-item"]')).toHaveLength(1);
-    expect(wrapper.get('[data-testid="inspection-surface-diff"]').text()).toContain("截断预览");
+    expect(wrapper.get('[data-testid="inspection-patch-item"]').text()).toContain(
+      "patches/q4-diag-few-shots.patch"
+    );
+    expect(wrapper.findAll('[data-testid="inspection-surface-file-item"]')).toHaveLength(2);
+    expect(wrapper.get('[data-testid="inspection-surface-diff-meta"]').text()).toContain("vs parent");
+    const surfaceDiffText = wrapper.get('[data-testid="inspection-surface-diff"]').text();
+    expect(surfaceDiffText).toContain("截断预览");
+    expect(surfaceDiffText).not.toContain("[object Object]");
     expect(wrapper.get('[data-testid="inspection-truncated-warning"]').text()).toContain("truncated = true");
 
     // 切换为 Approve 后应出现高风险确认勾选框、targetStatus 下拉框与警示提交按钮，且未确认/未填理由时禁止误批

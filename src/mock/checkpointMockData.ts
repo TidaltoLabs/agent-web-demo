@@ -338,8 +338,30 @@ export const CHECKPOINT_INSPECTION_RESPONSES: Readonly<Record<string, Checkpoint
     },
     evidenceMarkdown: "基线版本已冻结初始提示词与只读 SQL 护栏，三集分布均衡。",
     patches: [],
-    surfaceFiles: ["prompts/system.md", "skills/sql_analysis.yaml", "guardrails/readonly.json"],
-    surfaceDiff: "initial snapshot (no diff from parent)",
+    surfaceFiles: [
+      {
+        path: "prompts/system.md",
+        content: "# Sales Analyst\n冻结初始提示词基线。",
+        size: 46,
+      },
+      {
+        path: "skills/sql_analysis.yaml",
+        content: "name: sql_analysis\nmode: readonly\n",
+        size: 34,
+      },
+      {
+        path: "guardrails/readonly.json",
+        content: "{\"allowWrite\": false}\n",
+        size: 22,
+      },
+    ],
+    surfaceDiff: {
+      hasParent: false,
+      added: ["prompts/system.md", "skills/sql_analysis.yaml", "guardrails/readonly.json"],
+      removed: [],
+      changed: [],
+      unifiedDiff: "",
+    },
     truncated: false,
     truncationReasons: [],
     integritySha256: "7f41e82c91a20b5f1e6b3c7d8a9e0f112233445566778899aabbccddeeff0011",
@@ -364,13 +386,32 @@ export const CHECKPOINT_INSPECTION_RESPONSES: Readonly<Record<string, Checkpoint
     evidenceMarkdown: "收敛 system prompt 冗余说明，新增季度同比口径前置校验，工具报错率下降 41%。",
     patches: [
       {
-        name: "system-prompt-trim",
-        path: "prompts/system.md",
+        path: "patches/system-prompt-trim.patch",
         content: "- 重复检查表结构前请先确认时间分区字段。\n+ 执行 SQL 前必须校验时间分区与季度同比口径。",
+        size: 118,
+        truncated: false,
       },
     ],
-    surfaceFiles: ["prompts/system.md", "skills/sql_analysis.yaml"],
-    surfaceDiff: "@@ -14,3 +14,2 @@\n- 重复探测 schema\n+ 前置确认季度同比与分区字段",
+    surfaceFiles: [
+      {
+        path: "prompts/system.md",
+        content: "执行 SQL 前必须校验时间分区与季度同比口径。",
+        size: 62,
+      },
+      {
+        path: "skills/sql_analysis.yaml",
+        content: "name: sql_analysis\nrequirePartitionCheck: true\n",
+        size: 47,
+      },
+    ],
+    surfaceDiff: {
+      hasParent: true,
+      added: [],
+      removed: [],
+      changed: ["prompts/system.md", "skills/sql_analysis.yaml"],
+      unifiedDiff:
+        "--- parent/prompts/system.md\n+++ current/prompts/system.md\n@@ -14,3 +14,2 @@\n- 重复探测 schema\n+ 前置确认季度同比与分区字段",
+    },
     truncated: false,
     truncationReasons: [],
     integritySha256: "a3f9c21d48e67a9b10c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f302",
@@ -395,13 +436,32 @@ export const CHECKPOINT_INSPECTION_RESPONSES: Readonly<Record<string, Checkpoint
     evidenceMarkdown: "新增 3 条高频复合指标 Skill 模板，隐藏留出集提升至 0.870，建议逐步放量灰度。",
     patches: [
       {
-        name: "composite-kpi-guard",
-        path: "skills/composite_kpi.md",
+        path: "patches/composite-kpi-guard.patch",
         content: "+ 复合比率计算前强制包裹 NULLIF(denominator, 0) 并透传权限域标签。",
+        size: 86,
+        truncated: false,
       },
     ],
-    surfaceFiles: ["skills/composite_kpi.md", "guardrails/safe_sql_hints.json"],
-    surfaceDiff: "@@ +1,4 @@\n+ 新增分母非零与权限域透传护栏",
+    surfaceFiles: [
+      {
+        path: "skills/composite_kpi.md",
+        content: "复合比率计算前强制包裹 NULLIF(denominator, 0) 并透传权限域标签。",
+        size: 84,
+      },
+      {
+        path: "guardrails/safe_sql_hints.json",
+        content: "{\"requireNullif\": true}\n",
+        size: 23,
+      },
+    ],
+    surfaceDiff: {
+      hasParent: true,
+      added: ["skills/composite_kpi.md", "guardrails/safe_sql_hints.json"],
+      removed: [],
+      changed: [],
+      unifiedDiff:
+        "--- parent/skills/composite_kpi.md\n+++ current/skills/composite_kpi.md\n@@ +1,4 @@\n+ 新增分母非零与权限域透传护栏",
+    },
     truncated: false,
     truncationReasons: [],
     integritySha256: "d82b71e4c9f0123a4b5c6d7e8f90123456789abcdef0123456789abcdef00303",
@@ -428,13 +488,32 @@ export const CHECKPOINT_INSPECTION_RESPONSES: Readonly<Record<string, Checkpoint
       "### 诊断结论\n- 诊断集飙升至 `0.960`，但留出集骤降至 `0.720`（差值 `+0.240`），疑似字面过拟合。\n- 注入了 12 条诊断集字面示例，未通过三集合门禁。",
     patches: [
       {
-        name: "q4-diag-few-shots",
-        path: "prompts/few_shots/q4_diag.md",
+        path: "patches/q4-diag-few-shots.patch",
         content: "+ [已脱敏截断] 新增 12 条 Q4 诊断集硬编码字段映射示例（+1030 字符）...",
+        size: 1030,
+        truncated: true,
       },
     ],
-    surfaceFiles: ["prompts/system.md", "prompts/few_shots/q4_diag.md"],
-    surfaceDiff: "@@ -8,1 +8,28 @@\n+ [截断预览] 大段诊断集 few-shot 示例注入...",
+    surfaceFiles: [
+      {
+        path: "prompts/system.md",
+        content: "已附加 Q4 诊断集特化提示段落（已截断）。",
+        size: 1280,
+      },
+      {
+        path: "prompts/few_shots/q4_diag.md",
+        content: "[已脱敏截断] 12 条字面示例...",
+        size: 1030,
+      },
+    ],
+    surfaceDiff: {
+      hasParent: true,
+      added: ["prompts/few_shots/q4_diag.md"],
+      removed: [],
+      changed: ["prompts/system.md"],
+      unifiedDiff:
+        "--- parent/prompts/system.md\n+++ current/prompts/system.md\n@@ -8,1 +8,28 @@\n+ [截断预览] 大段诊断集 few-shot 示例注入...",
+    },
     truncated: true,
     truncationReasons: ["evidenceMarkdown 超出 maxBytes 预览上限", "surfaceDiff 已按安全策略脱敏截断"],
     integritySha256: "f14c99a0e2b3778899aabbccddeeff00112233445566778899aabbccddeef404",

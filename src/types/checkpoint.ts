@@ -57,11 +57,40 @@ export interface CheckpointRecord {
   readonly [key: string]: unknown;
 }
 
-/** Checkpoint 检查接口返回的补丁条目（对齐 `agent-web-core`）。 */
+/** 单个 Checkpoint 详情响应体（严格对齐 FastAPI `CheckpointDetailResponse` 嵌套结构）。 */
+export interface CheckpointDetailResponse {
+  readonly record: CheckpointRecord;
+  readonly archiveAvailable: boolean;
+  readonly archiveSha256?: string | null;
+  readonly surfaceFileCount: number;
+  readonly patchCount: number;
+  readonly [key: string]: unknown;
+}
+
+/** Checkpoint 检查接口返回的补丁条目（对齐 FastAPI `evolve_admin_handlers`）。 */
 export interface CheckpointInspectionPatch {
-  readonly name: string;
-  readonly path?: string | null;
+  readonly path: string;
   readonly content: string;
+  readonly size?: number;
+  readonly truncated?: boolean;
+  readonly [key: string]: unknown;
+}
+
+/** Checkpoint 检查接口返回的表面文件条目（对齐 FastAPI `evolve_admin_handlers`）。 */
+export interface CheckpointInspectionSurfaceFile {
+  readonly path: string;
+  readonly content: string;
+  readonly size: number;
+  readonly [key: string]: unknown;
+}
+
+/** Checkpoint 检查接口返回的表面差异对象（对齐 FastAPI `_build_surface_diff`）。 */
+export interface CheckpointInspectionSurfaceDiff {
+  readonly hasParent: boolean;
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly changed: readonly string[];
+  readonly unifiedDiff: string;
   readonly [key: string]: unknown;
 }
 
@@ -73,8 +102,8 @@ export interface CheckpointInspectionResponse {
   readonly evalReport?: Readonly<Record<string, unknown>> | null;
   readonly evidenceMarkdown?: string | null;
   readonly patches?: readonly CheckpointInspectionPatch[];
-  readonly surfaceFiles?: readonly string[];
-  readonly surfaceDiff?: string | null;
+  readonly surfaceFiles?: readonly CheckpointInspectionSurfaceFile[];
+  readonly surfaceDiff?: CheckpointInspectionSurfaceDiff | null;
   readonly truncated?: boolean;
   readonly truncationReasons?: readonly string[];
   readonly integritySha256?: string | null;
@@ -288,8 +317,8 @@ export interface SegmentedSvgSeriesResult {
   readonly nullIndices: readonly number[];
 }
 
-/** 默认过拟合判定阈值：`diagScore - holdoutScore >= 0.08` 时高亮警示。 */
-export const DEFAULT_OVERFIT_GAP_THRESHOLD = 0.08;
+/** 默认过拟合判定阈值：`diagScore - holdoutScore >= 0.15` 时高亮警示（对齐 `agent-web-core` `checkpoint-series.ts`）。 */
+export const DEFAULT_OVERFIT_GAP_THRESHOLD = 0.15;
 
 /**
  * 严格将候选值转换为有限数字或 `null`：
