@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.3.1] - 2026-12-30
+
+### Changed
+- **全仓锁步对齐 `agent-kit v1.3.1`**：`package.json` 自身版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖锁步更新为 `^1.3.1` 并刷新 `pnpm-lock.yaml`；同步 `src/mock/mockFetch.ts` 示例能力清单版本号为 `1.3.1`，并将 `CheckpointObservabilityView.vue`、`src/types/checkpoint.ts` 及 `tests/m49_checkpoint_observability.test.ts` 中的当前契约说明统一更新为 `v1.3.1`；本仓保持 `private: true`，不发 npm 包、不打发布 Tag。
+
 ## [1.3.0] - 2026-12-29
 
 ### Changed
