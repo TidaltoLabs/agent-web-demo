@@ -78,12 +78,14 @@ export interface CheckpointReviewResponse {
   readonly reviewedAt?: string | null;
 }
 
-/** 灰度路由规则项（字段名对齐 M46b `CanaryRoutingRule`）。 */
+/** 灰度路由规则项（与 `agent-web-core` `CanaryRoutingRule` 及后端 Pydantic 模型 1:1 对齐）。 */
 export interface CanaryRoutingRule {
   readonly checkpointId: string;
   readonly percentage?: number;
   readonly allowUsers?: readonly string[];
   readonly allowRoles?: readonly string[];
+  readonly superadminOnly?: boolean;
+  readonly [key: string]: unknown;
 }
 
 /** 运行时 Checkpoint 路由与灰度指针策略（字段名对齐 M46b `RuntimeRoutingPolicy`）。 */
@@ -134,13 +136,12 @@ export interface EvolveRunRecord {
   readonly finishedAt?: string | null;
 }
 
-/** 单个演进运行点在三线收敛曲线中的归一化表示。 */
+/** 单个演进运行点在三线收敛曲线中的归一化表示（严格对齐 `agent-web-core` `checkpoint-series.ts`）。 */
 export interface CheckpointConvergencePoint {
   readonly index: number;
   readonly evolveRunId: string;
   readonly label: string;
   readonly stage: EvolveRunStage | string;
-  readonly triggerSource: string | null;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
   readonly baseCheckpointId: string | null;
@@ -358,7 +359,6 @@ export function normalizeCheckpointSeriesState(
       evolveRunId: run.evolveRunId,
       label: run.resultCheckpointId || run.evolveRunId || `#${index + 1}`,
       stage: run.stage,
-      triggerSource: run.triggerSource ?? null,
       startedAt: run.startedAt ?? null,
       finishedAt: run.finishedAt ?? null,
       baseCheckpointId: run.baseCheckpointId ?? null,

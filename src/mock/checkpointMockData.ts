@@ -109,6 +109,10 @@ export const INITIAL_CHECKPOINT_RECORDS: readonly CheckpointRecord[] = [
     reviewedAt: "2026-12-28T16:10:00Z",
     createdAt: "2026-12-28T15:30:00Z",
   },
+  /**
+   * 演示注记：该记录在演示流程中标记为 `status: "eval_passed"` 表示已完成评测并进入待人工裁决队列，
+   * 但 `evalSummary.gatePassed` 为 `false`（留出集显著下跌且诊断集过拟合），UI 会显式警示未通过三集合门禁并防止误批。
+   */
   {
     runtimeKey: DEMO_RUNTIME_KEY,
     tenantScope: "default",
@@ -299,7 +303,7 @@ export const CHECKPOINT_INSPECTION_DETAILS: Readonly<Record<string, CheckpointIn
     changedFiles: ["prompts/system.md", "prompts/few_shots/q4_diag.md"],
     causalEvidence: [
       "诊断集得分飙升至 0.960，但全量回归集下滑至 0.840（-0.040），隐藏留出集骤降至 0.720（-0.150）。",
-      "提示词膨胀 33%，触发过拟合门禁告警；建议人工驳回并记录理由回流经验库 R。",
+      "提示词膨胀 33%，未通过三集合门禁（gatePassed = false）且触发过拟合告警；建议人工驳回并记录理由回流经验库 R。",
     ],
   },
 };

@@ -5,6 +5,7 @@ import CheckpointObservabilityView from "../src/components/CheckpointObservabili
 import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
 import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
 import {
+  type CanaryRoutingRule,
   buildConvergenceSeriesLines,
   buildSegmentedSvgPaths,
   detectOverfitWarnings,
@@ -64,6 +65,19 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]?.evolveRunId).toBe("evolve_run_005");
     expect(warnings[0]?.gap).toBeCloseTo(0.24, 5);
+
+    // 验证 CheckpointConvergencePoint 不再冗余携带 triggerSource，对齐 agent-web-core
+    expect("triggerSource" in (series.points[0] ?? {})).toBe(false);
+
+    // 验证 CanaryRoutingRule 包含 superadminOnly? 等对齐字段
+    const rule: CanaryRoutingRule = {
+      checkpointId: "ckpt-2026-12-003",
+      percentage: 15,
+      allowUsers: ["alice"],
+      allowRoles: ["super_admin"],
+      superadminOnly: true,
+    };
+    expect(rule.superadminOnly).toBe(true);
   });
 
   it("ConvergenceLineChart 正确渲染 null 断点断开的 SVG 路径与过拟合警示", async () => {
@@ -194,5 +208,46 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
 
     vi.advanceTimersByTime(1000);
     expect(revokeUrlSpy).toHaveBeenCalledWith("blob:http://demo.local/ckpt-archive-1");
+  });
+
+  it("时间线按 evolveRunId 反查 triggerSource，且 gatePassed=false 版本展示警示并拦截误批", async () => {
+    const wrapper = mount(CheckpointObservabilityView);
+
+    // 视图侧仍通过 evolveRunId 反查原始演进记录展示 triggerSource
+    expect(wrapper.get('[data-testid="run-item-evolve_run_001"]').text()).toContain("触发源：manual_baseline");
+    expect(wrapper.get('[data-testid="run-item-evolve_run_005"]').text()).toContain("触发源：manual_repro");
+
+    // ckpt-2026-12-004 未通过三集合门禁，血缘徽章与审阅警示条均可见
+    expect(wrapper.get('[data-testid="lineage-gate-failed-ckpt-2026-12-004"]').text()).toContain("门禁未通过");
+    expect(wrapper.find('[data-testid="lineage-gate-failed-ckpt-2026-12-003"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="gate-failed-warning"]').text()).toContain("未通过三集合门禁");
+
+    // 切换为 Approve 后应出现高风险确认勾选框与警示提交按钮，且未确认/未填理由时禁止误批
+    await wrapper.get('[data-testid="review-radio-approve"]').setValue(true);
+    expect(wrapper.find('[data-testid="review-gate-override-wrap"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="review-submit-btn"]').text()).toContain("强制批准（门禁未通过）");
+    expect(wrapper.get('[data-testid="review-submit-btn"]').attributes("aria-disabled")).toBe("true");
+
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.get('[data-testid="review-validation-error"]').text()).toContain("为防误批");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("评测通过待审");
+
+    // 仅勾选确认但未填理由仍应被拦截
+    await wrapper.get('[data-testid="review-gate-override-checkbox"]').setValue(true);
+    expect(wrapper.get('[data-testid="review-submit-btn"]').attributes("aria-disabled")).toBeUndefined();
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.get('[data-testid="review-validation-error"]').text()).toContain("填写强制批准理由");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("评测通过待审");
+
+    // 勾选确认并填写覆写理由后才允许强制批准
+    await wrapper.get('[data-testid="review-reason-input"]').setValue("经负责人特批进入小流量灰度排查");
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.find('[data-testid="review-validation-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("灰度中");
+
+    // 切到已过门禁的 ckpt-2026-12-003，不应再出现门禁警示
+    await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
+    expect(wrapper.find('[data-testid="gate-failed-warning"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="review-gate-override-wrap"]').exists()).toBe(false);
   });
 });

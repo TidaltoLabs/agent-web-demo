@@ -86,10 +86,30 @@ const selectedRunId = ref<string | null>(null);
 const reviewDecision = ref<CheckpointReviewDecision>("reject");
 const reviewReason = ref<string>("");
 const reviewError = ref<string | null>(null);
+const overrideGateConfirm = ref<boolean>(false);
 const experienceNotice = ref<string | null>(null);
 const archiveDownloading = ref<boolean>(false);
 const archiveStatus = ref<string | null>(null);
 const archiveError = ref<string | null>(null);
+
+/** 按 `evolveRunId` 建立演进记录索引，用于视图侧反查 `triggerSource`。 */
+const evolveRunById = computed<ReadonlyMap<string, EvolveRunRecord>>(() => {
+  const map = new Map<string, EvolveRunRecord>();
+  for (const run of evolveRuns.value) {
+    map.set(run.evolveRunId, run);
+  }
+  return map;
+});
+
+/** 从原始演进记录反查触发源，避免在 `CheckpointConvergencePoint` 中冗余携带该字段。 */
+function getRunTriggerSource(evolveRunId: string): string {
+  return evolveRunById.value.get(evolveRunId)?.triggerSource ?? "unknown";
+}
+
+/** 判断指定 Checkpoint 是否显式未通过三集合门禁（`gatePassed === false`）。 */
+function isGateFailed(record: CheckpointRecord | null | undefined): boolean {
+  return record?.evalSummary?.gatePassed === false;
+}
 
 const seriesState = computed(() =>
   normalizeCheckpointSeriesState(evolveRuns.value, {
@@ -133,6 +153,17 @@ const selectedCheckpoint = computed<CheckpointRecord | null>(() =>
   checkpoints.value.find((c) => c.checkpointId === selectedCheckpointId.value) ?? checkpoints.value[0] ?? null
 );
 
+const selectedGateFailed = computed<boolean>(() => isGateFailed(selectedCheckpoint.value));
+
+const requiresReason = computed<boolean>(
+  () => reviewDecision.value === "reject" || (reviewDecision.value === "approve" && selectedGateFailed.value)
+);
+
+watch([selectedCheckpointId, reviewDecision], () => {
+  overrideGateConfirm.value = false;
+  reviewError.value = null;
+});
+
 const selectedDetail = computed(() => {
   const id = selectedCheckpoint.value?.checkpointId;
   if (!id) return undefined;
@@ -168,6 +199,7 @@ function handleSelectRun(evolveRunId: string): void {
 /** 选中血缘列表中的 Checkpoint。 */
 function handleSelectCheckpoint(checkpointId: string): void {
   selectedCheckpointId.value = checkpointId;
+  overrideGateConfirm.value = false;
   reviewError.value = null;
   archiveStatus.value = null;
   archiveError.value = null;
@@ -204,6 +236,13 @@ function handleSubmitReview(): void {
   if (reviewDecision.value === "reject" && !trimmedReason) {
     reviewError.value = "驳回（Reject）必须填写驳回理由，以便沉淀至跨代经验库 R。";
     return;
+  }
+  if (reviewDecision.value === "approve" && isGateFailed(target)) {
+    if (!overrideGateConfirm.value || !trimmedReason) {
+      reviewError.value =
+        "该版本未通过三集合门禁（gatePassed = false）：为防误批，请先勾选风险确认并填写强制批准理由。";
+      return;
+    }
   }
 
   reviewError.value = null;
@@ -275,6 +314,7 @@ function handleSubmitReview(): void {
       ? `已驳回 ${target.checkpointId}：驳回理由已写入模拟跨代经验库 R（共 ${experienceBank.value.length} 条）。`
       : `已批准 ${target.checkpointId}（状态更新为 ${nextStatus}）：裁决记录已同步至模拟跨代经验库 R（共 ${experienceBank.value.length} 条）。`;
   reviewReason.value = "";
+  overrideGateConfirm.value = false;
 }
 
 /** 一键打包并触发浏览器真 Blob 下载（`.tar.gz` 归档示范）。 */
@@ -370,7 +410,7 @@ async function handleDownloadArchive(): Promise<void> {
                   <span class="stage-pill" :data-stage="pt.stage">{{ pt.stage }}</span>
                 </div>
                 <div class="timeline-meta">
-                  <span>触发源：{{ pt.triggerSource ?? "unknown" }}</span>
+                  <span>触发源：{{ getRunTriggerSource(pt.evolveRunId) }}</span>
                   <span>Tokens：{{ pt.tokensUsed.toLocaleString("en-US") }}</span>
                   <span>成本：${{ pt.costUsd.toFixed(2) }}</span>
                 </div>
@@ -405,12 +445,21 @@ async function handleDownloadArchive(): Promise<void> {
               >
                 <div class="lineage-top">
                   <strong class="mono">{{ item.checkpointId }}</strong>
-                  <span
-                    class="status-pill"
-                    :data-status="item.status"
-                    :data-testid="`lineage-status-${item.checkpointId}`"
-                  >
-                    {{ statusLabel(item.status) }}
+                  <span class="lineage-badges">
+                    <span
+                      v-if="isGateFailed(item)"
+                      class="gate-pill-failed"
+                      :data-testid="`lineage-gate-failed-${item.checkpointId}`"
+                    >
+                      门禁未通过
+                    </span>
+                    <span
+                      class="status-pill"
+                      :data-status="item.status"
+                      :data-testid="`lineage-status-${item.checkpointId}`"
+                    >
+                      {{ statusLabel(item.status) }}
+                    </span>
                   </span>
                 </div>
                 <div class="lineage-meta">
@@ -449,6 +498,17 @@ async function handleDownloadArchive(): Promise<void> {
             {{ archiveError }}
           </p>
 
+          <div
+            v-if="selectedGateFailed"
+            class="gate-failed-banner"
+            role="alert"
+            data-testid="gate-failed-warning"
+          >
+            <strong>未通过三集合门禁（gatePassed = false）：</strong>
+            当前记录虽位于待人工裁决队列（<code>status: {{ selectedCheckpoint.status }}</code>），但未通过三集合门禁；
+            建议优先驳回（Reject）。如需强制批准，须勾选风险确认并填写覆写理由。
+          </div>
+
           <div class="detail-block">
             <div class="detail-title">{{ selectedDetail?.title ?? "快照详情" }}</div>
             <p class="diff-summary">{{ selectedDetail?.diffSummary ?? "暂无 Diff 摘要说明。" }}</p>
@@ -467,7 +527,7 @@ async function handleDownloadArchive(): Promise<void> {
           <form class="review-form" novalidate @submit.prevent="handleSubmitReview">
             <fieldset class="decision-fieldset">
               <legend>人工裁决（Approve / Reject）</legend>
-              <label class="radio-label">
+              <label class="radio-label" :class="{ 'radio-label-warn': selectedGateFailed }">
                 <input
                   v-model="reviewDecision"
                   type="radio"
@@ -475,7 +535,10 @@ async function handleDownloadArchive(): Promise<void> {
                   value="approve"
                   data-testid="review-radio-approve"
                 />
-                Approve（批准推进）
+                <span>
+                  Approve（批准推进）
+                  <strong v-if="selectedGateFailed" class="gate-inline-warn">（高风险：未过门禁）</strong>
+                </span>
               </label>
               <label class="radio-label">
                 <input
@@ -489,16 +552,32 @@ async function handleDownloadArchive(): Promise<void> {
               </label>
             </fieldset>
 
+            <label
+              v-if="reviewDecision === 'approve' && selectedGateFailed"
+              class="override-confirm-box"
+              data-testid="review-gate-override-wrap"
+            >
+              <input
+                v-model="overrideGateConfirm"
+                type="checkbox"
+                data-testid="review-gate-override-checkbox"
+              />
+              <span>
+                我已知晓 <code>{{ selectedCheckpoint.checkpointId }}</code> 未通过三集合门禁（gatePassed = false），仍确认强制批准放行。
+              </span>
+            </label>
+
             <label class="reason-label" for="checkpoint-review-reason">
               审阅 / 驳回理由
               <span v-if="reviewDecision === 'reject'" class="required-mark">*（驳回必填）</span>
+              <span v-else-if="selectedGateFailed" class="required-mark">*（门禁覆写必填）</span>
             </label>
             <textarea
               id="checkpoint-review-reason"
               v-model="reviewReason"
               class="reason-textarea"
               rows="3"
-              :aria-required="reviewDecision === 'reject'"
+              :aria-required="requiresReason"
               placeholder="请填写审批依据或驳回原因，提交后将回流模拟跨代经验库 R..."
               data-testid="review-reason-input"
             />
@@ -508,8 +587,23 @@ async function handleDownloadArchive(): Promise<void> {
             </p>
 
             <div class="form-actions">
-              <button type="submit" class="submit-btn" :class="{ danger: reviewDecision === 'reject' }" data-testid="review-submit-btn">
-                {{ reviewDecision === "reject" ? "提交驳回（写入经验库 R）" : "提交批准" }}
+              <button
+                type="submit"
+                class="submit-btn"
+                :class="{
+                  danger: reviewDecision === 'reject',
+                  'warning-override': reviewDecision === 'approve' && selectedGateFailed,
+                }"
+                :aria-disabled="reviewDecision === 'approve' && selectedGateFailed && !overrideGateConfirm ? 'true' : undefined"
+                data-testid="review-submit-btn"
+              >
+                {{
+                  reviewDecision === "reject"
+                    ? "提交驳回（写入经验库 R）"
+                    : selectedGateFailed
+                      ? "强制批准（门禁未通过）"
+                      : "提交批准"
+                }}
               </button>
             </div>
           </form>
@@ -654,6 +748,50 @@ async function handleDownloadArchive(): Promise<void> {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+.lineage-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gate-pill-failed {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fee2e2;
+  border: 1px solid #fca5a5;
+  color: #b91c1c;
+}
+.gate-failed-banner {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.radio-label-warn {
+  color: #9a3412;
+}
+.gate-inline-warn {
+  color: #b91c1c;
+  font-size: 11px;
+}
+.override-confirm-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid #fdba74;
+  border-radius: 8px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
 }
 .timeline-meta,
 .timeline-scores,
@@ -835,6 +973,10 @@ async function handleDownloadArchive(): Promise<void> {
 }
 .submit-btn.danger {
   background: #dc2626;
+}
+.submit-btn.warning-override {
+  background: #c2410c;
+  border: 1px solid #9a3412;
 }
 .experience-notice {
   margin-top: 10px;
