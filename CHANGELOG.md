@@ -2,6 +2,12 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.3.2] - 2026-12-30
+
+### 修复与对齐
+- 修复 `tests/m49_checkpoint_observability.test.ts` 中 `vi.useFakeTimers()` 阻塞异步 `CompressionStream` 导致的 Linux CI 偶发抖动（限定 `toFake: ["setTimeout", "clearTimeout"]`）。
+- 锁步对齐 `@tidaltolabs/*` 依赖边界至 `^1.3.2` 及演示版本标识至 `1.3.2`。
+
 ## [1.3.1] - 2026-12-30
 
 ### Changed

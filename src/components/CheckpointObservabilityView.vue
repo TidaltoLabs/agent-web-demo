@@ -321,7 +321,7 @@ function originLabel(origin: CheckpointRecord["origin"]): string {
  * 提交 Approve / Reject 人工裁决表单：
  * - 当选择 `reject` 时，强制要求填写非空驳回理由；
  * - 当 `evalSummary.gatePassed === false` 且选择 `approve` 时，强制勾选风险确认并传递 `forceOverride: true` 与非空 `reason`；
- * - 构造对齐 `v1.3.1` 的 `CheckpointReviewRequest`（含 `targetStatus` / `forceOverride` / `reviewedByName`）并回显响应元数据。
+ * - 构造对齐 `v1.3.2` 的 `CheckpointReviewRequest`（含 `targetStatus` / `forceOverride` / `reviewedByName`）并回显响应元数据。
  */
 function handleSubmitReview(): void {
   const target = selectedCheckpoint.value;
@@ -906,7 +906,7 @@ async function handleDownloadArchive(): Promise<void> {
     </div>
 
     <footer class="compat-note">
-      契约说明：当前视图使用薄类型接口对齐 <code>agent-web-core</code> <code>v1.3.1</code> 精确字段名
+      契约说明：当前视图使用薄类型接口对齐 <code>agent-web-core</code> <code>v1.3.2</code> 精确字段名
       （<code>CheckpointSeriesState</code>、<code>CheckpointRecord</code>、<code>CheckpointInspectionResponse</code>、<code>CheckpointArchiveDownloadResult</code>、<code>EvolveRunRecord</code>、<code>RuntimeRoutingPolicy</code>），
       零新增重型图表或后台依赖；待依赖升级对齐后可直接切换为从 <code>@tidaltolabs/agent-client</code> /
       <code>@tidaltolabs/agent-state</code> 直引。

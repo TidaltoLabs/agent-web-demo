@@ -2,7 +2,7 @@
  * Checkpoint 与演进可观测薄类型定义与轻量纯函数工具。
  *
  * 说明：
- * - 本文件字段名与语义严格对齐 `agent-web-core` `v1.3.1`（`checkpoint-types.ts`、`checkpoint-series.ts`）
+ * - 本文件字段名与语义严格对齐 `agent-web-core` `v1.3.2`（`checkpoint-types.ts`、`checkpoint-series.ts`）
  *   以及 `M44a` 溯源字段（`runtimeKey`、`checkpointId`、`checkpointSha`）；
  * - 待依赖升级对齐后，可直接切换为从 `@tidaltolabs/agent-client` 与 `@tidaltolabs/agent-state`
  *   导入对应类型与 `normalizeCheckpointSeriesState` / `buildConvergenceSeriesLines`。

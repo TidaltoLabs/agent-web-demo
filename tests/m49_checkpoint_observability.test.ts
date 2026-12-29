@@ -103,7 +103,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(rule.superadminOnly).toBe(true);
     expect(rule.allowAttributes?.region).toEqual(["cn-east"]);
 
-    // 验证 v1.3.1 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
+    // 验证 v1.3.2 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
     const statuses: readonly CheckpointStatus[] = [
       "draft",
       "eval_passed",
@@ -278,7 +278,8 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
   });
 
   it("一键下载 .tar.gz 归档包生成真实 Blob 并触发浏览器下载语义", async () => {
-    // 仅接管 setTimeout/clearTimeout，避免阻塞异步 CompressionStream 事件循环，同时确定性验证 1000ms 后 revokeObjectURL
+    // 保留真实 setTimeout 引用以等待异步 CompressionStream 线程池完成，同时由 fake timers 确定性验证 1000ms 后 revokeObjectURL
+    const realSetTimeout = globalThis.setTimeout;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let capturedBlob: Blob | null = null;
     let capturedFilename = "";
@@ -298,9 +299,10 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     await wrapper.get('[data-testid="download-checkpoint-archive-btn"]').trigger("click");
     await flushPromises();
 
-    // 等待异步 CompressionStream 完成（若运行环境启用）
-    for (let i = 0; i < 10 && createUrlSpy.mock.calls.length === 0; i += 1) {
-      await vi.advanceTimersByTimeAsync(10);
+    // 以真实墙钟短间隔等待异步 CompressionStream 完成（上限 3s），避免 fake timer 空转导致 CI 抖动
+    const deadline = Date.now() + 3000;
+    while (createUrlSpy.mock.calls.length === 0 && Date.now() < deadline) {
+      await new Promise<void>((resolve) => realSetTimeout(resolve, 10));
       await flushPromises();
     }
 
