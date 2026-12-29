@@ -2,6 +2,19 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.3.0-rc.2] - 2026-12-29
+
+### Added
+- **7 态 Checkpoint 状态与审阅交互对齐**：`CheckpointStatus` 增补 `"approved"` 7 态，在状态徽章、血缘筛选与审批目标状态中区分「已审阅通过（待激活）」与线上 `active`；`CanaryRoutingRule` 增补可选 `allowAttributes`，`CheckpointRecord` / `CheckpointReviewResponse` 增补 `reviewedByName` 与 `archiveSha256`，`CheckpointReviewRequest` 增补 `targetStatus`、`forceOverride` 与 `reviewedByName`（`gatePassed=false` 强制批准时传递 `forceOverride=true` 与非空 `reason` 并回显契约载荷）。
+- **在线只读检视与下载元数据对齐**：接入 `CheckpointInspectionResponse` 预览面板（`manifest`、`evalReport`、`evidenceMarkdown`、`patches`、`surfaceDiff` 及 `truncated` 截断警示），展示 `tenantScope`、`triggerSource` 与 `overfitSuspected` 标记；下载交互对齐 `CheckpointArchiveDownloadResult`（`filename`、`sha256`）。
+
+### Fixed
+- **嵌套详情与在线检视渲染对齐**：新增 `CheckpointDetailResponse` 嵌套结构（`record` / `archiveAvailable` / `archiveSha256` / `surfaceFileCount` / `patchCount`），对齐 `patches`（`{ path, content, size?, truncated? }`）、`CheckpointInspectionSurfaceFile` 与 `CheckpointInspectionSurfaceDiff`，在 `CheckpointObservabilityView` 安全渲染 `patches[].path`、`surfaceFiles` 列表及 `surfaceDiff` 元信息与 `unifiedDiff`，避免直接插值对象出现 `[object Object]`。
+- **过拟合阈值同步**：将 `DEFAULT_OVERFIT_GAP_THRESHOLD` 由 `0.08` 调整为 `0.15`，与 `agent-web-core` 保持一致。
+
+### Changed
+- **全仓预发布依赖锁步对齐 `v1.3.0-rc.2`**：`package.json` 自身版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖同步更新为 `^1.3.0-rc.2` 并刷新 `pnpm-lock.yaml`；本仓保持 `private: true`，不发 npm 包、不打发布 Tag。
+
 ## [1.2.0] - 2026-12-21
 
 ### Changed
