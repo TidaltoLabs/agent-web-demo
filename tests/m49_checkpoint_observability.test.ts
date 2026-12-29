@@ -6,6 +6,11 @@ import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
 import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
 import {
   type CanaryRoutingRule,
+  type CheckpointInspectionResponse,
+  type CheckpointRecord,
+  type CheckpointReviewRequest,
+  type CheckpointReviewResponse,
+  type CheckpointStatus,
   buildConvergenceSeriesLines,
   buildSegmentedSvgPaths,
   detectOverfitWarnings,
@@ -69,15 +74,59 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     // 验证 CheckpointConvergencePoint 不再冗余携带 triggerSource，对齐 agent-web-core
     expect("triggerSource" in (series.points[0] ?? {})).toBe(false);
 
-    // 验证 CanaryRoutingRule 包含 superadminOnly? 等对齐字段
+    // 验证 CanaryRoutingRule 包含 superadminOnly? 与 allowAttributes? 等对齐字段
     const rule: CanaryRoutingRule = {
       checkpointId: "ckpt-2026-12-003",
       percentage: 15,
       allowUsers: ["alice"],
       allowRoles: ["super_admin"],
+      allowAttributes: { region: ["cn-east"], tier: ["enterprise"] },
       superadminOnly: true,
     };
     expect(rule.superadminOnly).toBe(true);
+    expect(rule.allowAttributes?.region).toEqual(["cn-east"]);
+
+    // 验证 v1.3.0-rc.2 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
+    const statuses: readonly CheckpointStatus[] = [
+      "draft",
+      "eval_passed",
+      "approved",
+      "canary",
+      "active",
+      "rejected",
+      "archived",
+    ];
+    expect(statuses).toHaveLength(7);
+
+    const req: CheckpointReviewRequest = {
+      decision: "approve",
+      reason: "人工覆写放行",
+      targetStatus: "approved",
+      forceOverride: true,
+      reviewedBy: "super.admin",
+      reviewedByName: "超级管理员",
+    };
+    const res: CheckpointReviewResponse = {
+      checkpointId: "ckpt-2026-12-004",
+      status: "approved",
+      decision: "approve",
+      archiveSha256: "deadbeef",
+      reviewedBy: "super.admin",
+      reviewedByName: "超级管理员",
+    };
+    const rec: Partial<CheckpointRecord> = {
+      reviewedByName: res.reviewedByName,
+      archiveSha256: res.archiveSha256,
+    };
+    const inspectionSample: CheckpointInspectionResponse = {
+      checkpointId: "ckpt-2026-12-004",
+      runtimeKey: "sales_analyst_rt",
+      truncated: true,
+    };
+    expect(req.forceOverride).toBe(true);
+    expect(res.status).toBe("approved");
+    expect(rec.archiveSha256).toBe("deadbeef");
+    expect(inspectionSample.truncated).toBe(true);
   });
 
   it("ConvergenceLineChart 正确渲染 null 断点断开的 SVG 路径与过拟合警示", async () => {
@@ -205,6 +254,10 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(wrapper.get('[data-testid="archive-download-status"]').text()).toContain(
       "已触发下载：ckpt-2026-12-003-d82b71e4.tar.gz"
     );
+    expect(wrapper.get('[data-testid="archive-download-filename"]').text()).toBe(
+      "ckpt-2026-12-003-d82b71e4.tar.gz"
+    );
+    expect(wrapper.get('[data-testid="archive-download-sha256"]').text()).toMatch(/^[0-9a-f]{64}$/);
 
     vi.advanceTimersByTime(1000);
     expect(revokeUrlSpy).toHaveBeenCalledWith("blob:http://demo.local/ckpt-archive-1");
@@ -213,17 +266,34 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
   it("时间线按 evolveRunId 反查 triggerSource，且 gatePassed=false 版本展示警示并拦截误批", async () => {
     const wrapper = mount(CheckpointObservabilityView);
 
-    // 视图侧仍通过 evolveRunId 反查原始演进记录展示 triggerSource
+    // 视图侧仍通过 evolveRunId 反查原始演进记录展示 triggerSource 与 tenantScope
     expect(wrapper.get('[data-testid="run-item-evolve_run_001"]').text()).toContain("触发源：manual_baseline");
     expect(wrapper.get('[data-testid="run-item-evolve_run_005"]').text()).toContain("触发源：manual_repro");
+    expect(wrapper.get('[data-testid="run-item-evolve_run_005"]').text()).toContain("租户域：default");
 
-    // ckpt-2026-12-004 未通过三集合门禁，血缘徽章与审阅警示条均可见
+    // ckpt-2026-12-004 未通过三集合门禁，血缘徽章、overfitSuspected 与审阅警示条均可见
     expect(wrapper.get('[data-testid="lineage-gate-failed-ckpt-2026-12-004"]').text()).toContain("门禁未通过");
+    expect(wrapper.get('[data-testid="lineage-overfit-ckpt-2026-12-004"]').text()).toContain("疑似过拟合");
     expect(wrapper.find('[data-testid="lineage-gate-failed-ckpt-2026-12-003"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="gate-failed-warning"]').text()).toContain("未通过三集合门禁");
+    expect(wrapper.get('[data-testid="selected-tenant-scope"]').text()).toBe("default");
+    expect(wrapper.get('[data-testid="selected-trigger-source"]').text()).toBe("manual_repro");
+    expect(wrapper.get('[data-testid="selected-overfit-badge"]').text()).toContain("overfitSuspected");
 
-    // 切换为 Approve 后应出现高风险确认勾选框与警示提交按钮，且未确认/未填理由时禁止误批
+    // 在线只读预览面板对齐 CheckpointInspectionResponse 并显示截断警示
+    expect(wrapper.get('[data-testid="inspection-manifest"]').text()).toContain("evolve_run_005");
+    expect(wrapper.get('[data-testid="inspection-eval-report"]').text()).toContain("overfitSuspected");
+    expect(wrapper.get('[data-testid="inspection-evidence-md"]').text()).toContain("留出集骤降至");
+    expect(wrapper.findAll('[data-testid="inspection-patch-item"]')).toHaveLength(1);
+    expect(wrapper.get('[data-testid="inspection-surface-diff"]').text()).toContain("截断预览");
+    expect(wrapper.get('[data-testid="inspection-truncated-warning"]').text()).toContain("truncated = true");
+
+    // 切换为 Approve 后应出现高风险确认勾选框、targetStatus 下拉框与警示提交按钮，且未确认/未填理由时禁止误批
     await wrapper.get('[data-testid="review-radio-approve"]').setValue(true);
+    expect(wrapper.find('[data-testid="review-target-status-wrap"]').exists()).toBe(true);
+    expect(
+      (wrapper.get('[data-testid="review-target-status-select"]').element as HTMLSelectElement).value
+    ).toBe("approved");
     expect(wrapper.find('[data-testid="review-gate-override-wrap"]').exists()).toBe(true);
     expect(wrapper.get('[data-testid="review-submit-btn"]').text()).toContain("强制批准（门禁未通过）");
     expect(wrapper.get('[data-testid="review-submit-btn"]').attributes("aria-disabled")).toBe("true");
@@ -239,15 +309,33 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(wrapper.get('[data-testid="review-validation-error"]').text()).toContain("填写强制批准理由");
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("评测通过待审");
 
-    // 勾选确认并填写覆写理由后才允许强制批准
-    await wrapper.get('[data-testid="review-reason-input"]').setValue("经负责人特批进入小流量灰度排查");
+    // 勾选确认并填写覆写理由后默认流转至 approved（待激活/冷更新，不改写线上 active），并回传 forceOverride=true
+    await wrapper.get('[data-testid="review-reason-input"]').setValue("经负责人特批先标为已审阅待冷更新");
     await wrapper.get("form.review-form").trigger("submit.prevent");
     expect(wrapper.find('[data-testid="review-validation-error"]').exists()).toBe(false);
-    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("灰度中");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("已审阅通过（待激活）");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-002"]').text()).toContain("生产 active");
+    expect(wrapper.get('[data-testid="selected-reviewed-by-name"]').text()).toBe("超级管理员");
+    const payload = JSON.parse(
+      wrapper.get('[data-testid="last-review-payload"] pre').text()
+    ) as { request: CheckpointReviewRequest; response: CheckpointReviewResponse };
+    expect(payload.request.forceOverride).toBe(true);
+    expect(payload.request.targetStatus).toBe("approved");
+    expect(payload.request.reason).toBe("经负责人特批先标为已审阅待冷更新");
+    expect(payload.request.reviewedByName).toBe("超级管理员");
+    expect(payload.response.status).toBe("approved");
+    expect(payload.response.archiveSha256).toBeTruthy();
 
-    // 切到已过门禁的 ckpt-2026-12-003，不应再出现门禁警示
+    // 验证状态筛选可精准筛出 approved 版本
+    await wrapper.get('[data-testid="status-filter-approved"]').trigger("click");
+    expect(wrapper.findAll(".lineage-item")).toHaveLength(1);
+    expect(wrapper.find('[data-testid="lineage-item-ckpt-2026-12-004"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="status-filter-all"]').trigger("click");
+
+    // 切到已过门禁的 ckpt-2026-12-003，不应再出现门禁/过拟合/截断警示
     await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
     expect(wrapper.find('[data-testid="gate-failed-warning"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="review-gate-override-wrap"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="inspection-truncated-warning"]').exists()).toBe(false);
   });
 });

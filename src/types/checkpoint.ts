@@ -2,17 +2,17 @@
  * Checkpoint 与演进可观测薄类型定义与轻量纯函数工具。
  *
  * 说明：
- * - 当前仓库 `node_modules` 仍锁定 `@tidaltolabs/agent-*` `1.2.0` 正式版；
- * - 本文件字段名与语义严格对齐 `agent-web-core` `M46b`（`checkpoint-types.ts`、`checkpoint-series.ts`）
+ * - 本文件字段名与语义严格对齐 `agent-web-core` `v1.3.0-rc.2`（`checkpoint-types.ts`、`checkpoint-series.ts`）
  *   以及 `M44a` 溯源字段（`runtimeKey`、`checkpointId`、`checkpointSha`）；
- * - 待 `v1.3.0` 发版后，可直接切换为从 `@tidaltolabs/agent-client` 与 `@tidaltolabs/agent-state`
+ * - 待依赖升级对齐后，可直接切换为从 `@tidaltolabs/agent-client` 与 `@tidaltolabs/agent-state`
  *   导入对应类型与 `normalizeCheckpointSeriesState` / `buildConvergenceSeriesLines`。
  */
 
-/** Checkpoint 版本生命周期状态（对齐 A12 §四与 M46b）。 */
+/** Checkpoint 版本生命周期状态（对齐 A12 §四参考模型，7 态）。 */
 export type CheckpointStatus =
   | "draft"
   | "eval_passed"
+  | "approved"
   | "canary"
   | "active"
   | "rejected"
@@ -33,7 +33,7 @@ export interface CheckpointEvalSummary {
   readonly [key: string]: unknown;
 }
 
-/** 不可变 Checkpoint 版本记录（字段名对齐 M46b `CheckpointRecord`）。 */
+/** 不可变 Checkpoint 版本记录（字段名对齐 `agent-web-core` `CheckpointRecord`）。 */
 export interface CheckpointRecord {
   readonly runtimeKey: string;
   readonly tenantScope?: string;
@@ -48,34 +48,75 @@ export interface CheckpointRecord {
   readonly evolveRunId?: string | null;
   readonly evalSummary?: CheckpointEvalSummary | null;
   readonly archiveUri?: string | null;
+  readonly archiveSha256?: string | null;
   readonly reviewNote?: string | null;
   readonly reviewedBy?: string | null;
+  readonly reviewedByName?: string | null;
   readonly reviewedAt?: string | null;
   readonly createdAt?: string | null;
   readonly [key: string]: unknown;
 }
 
+/** Checkpoint 检查接口返回的补丁条目（对齐 `agent-web-core`）。 */
+export interface CheckpointInspectionPatch {
+  readonly name: string;
+  readonly path?: string | null;
+  readonly content: string;
+  readonly [key: string]: unknown;
+}
+
+/** Checkpoint 内容审阅检查响应体（脱敏预览，含截断标记与完整性摘要）。 */
+export interface CheckpointInspectionResponse {
+  readonly checkpointId: string;
+  readonly runtimeKey: string;
+  readonly manifest?: Readonly<Record<string, unknown>> | null;
+  readonly evalReport?: Readonly<Record<string, unknown>> | null;
+  readonly evidenceMarkdown?: string | null;
+  readonly patches?: readonly CheckpointInspectionPatch[];
+  readonly surfaceFiles?: readonly string[];
+  readonly surfaceDiff?: string | null;
+  readonly truncated?: boolean;
+  readonly truncationReasons?: readonly string[];
+  readonly integritySha256?: string | null;
+  readonly [key: string]: unknown;
+}
+
+/** Checkpoint 归档包下载元信息结果（含解析后的文件名与 SHA-256 校验头）。 */
+export interface CheckpointArchiveDownloadResult {
+  readonly blob: Blob;
+  readonly filename: string | null;
+  readonly sha256: string | null;
+}
+
 /** Checkpoint 人工审阅决策动作。 */
 export type CheckpointReviewDecision = "approve" | "reject";
 
-/** Checkpoint 人工审阅提交请求体（字段名对齐 M46b）。 */
+/** Checkpoint 人工审阅提交请求体（字段名对齐 `agent-web-core` `CheckpointReviewRequest`）。 */
 export interface CheckpointReviewRequest {
   readonly decision: CheckpointReviewDecision;
-  /** 审批或驳回说明；驳回时本样板强制校验非空，便于回流跨代经验库 R。 */
+  /** 审批或驳回说明；驳回时本样板强制校验非空，门禁覆写时亦需填写原因以便回流跨代经验库 R。 */
   readonly reason?: string;
   readonly runtimeKey?: string;
   readonly tenantScope?: string;
+  /** 审批通过后的目标状态（默认由后端置为 `"approved"`）。 */
+  readonly targetStatus?: "approved" | "canary" | "active";
+  /** 当评测门禁未通过时是否显式人工覆写放行（须配合 `reason` 与管理权限）。 */
+  readonly forceOverride?: boolean;
   readonly reviewedBy?: string;
+  readonly reviewedByName?: string;
 }
 
-/** Checkpoint 人工审阅响应体（字段名对齐 M46b）。 */
+/** Checkpoint 人工审阅响应体（字段名对齐 `agent-web-core` `CheckpointReviewResponse`）。 */
 export interface CheckpointReviewResponse {
   readonly checkpointId: string;
   readonly status: CheckpointStatus;
   readonly decision: CheckpointReviewDecision;
+  readonly archiveSha256?: string | null;
   readonly reviewNote?: string | null;
   readonly reviewedBy?: string | null;
+  readonly reviewedByName?: string | null;
   readonly reviewedAt?: string | null;
+  readonly [key: string]: unknown;
 }
 
 /** 灰度路由规则项（与 `agent-web-core` `CanaryRoutingRule` 及后端 Pydantic 模型 1:1 对齐）。 */
@@ -84,6 +125,8 @@ export interface CanaryRoutingRule {
   readonly percentage?: number;
   readonly allowUsers?: readonly string[];
   readonly allowRoles?: readonly string[];
+  /** 按扩展上下文属性键值对匹配灰度流量（任一键值命中允许列表即匹配）。 */
+  readonly allowAttributes?: Readonly<Record<string, readonly string[]>>;
   readonly superadminOnly?: boolean;
   readonly [key: string]: unknown;
 }
@@ -572,19 +615,40 @@ function buildUstarTarBytes(files: ReadonlyArray<{ name: string; content: string
 }
 
 /**
- * 为指定 Checkpoint 生成真实可下载的 `.tar.gz` 归档包 `Blob` 与文件名。
+ * 计算字节数组的 SHA-256 十六进制摘要（优先使用 Web Crypto `subtle.digest`）。
+ */
+async function computeSha256Hex(bytes: Uint8Array): Promise<string | null> {
+  if (typeof globalThis.crypto?.subtle?.digest === "function") {
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", copy);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * 为指定 Checkpoint 生成真实可下载的 `.tar.gz` 归档包，并返回对齐
+ * `CheckpointArchiveDownloadResult` 的元数据（`blob`、`filename`、`sha256`）。
  * 优先使用浏览器/Node 22 原生 `CompressionStream("gzip")` 输出标准 gzip 流；
  * 若运行环境不支持该 API，则回退为 ustar tar 字节并保持 `application/gzip` 类型以便交互验证。
  */
 export async function buildCheckpointArchiveBlob(
   record: CheckpointRecord,
   detail: CheckpointInspectionDetail | undefined
-): Promise<{ blob: Blob; filename: string; compressed: boolean }> {
+): Promise<CheckpointArchiveDownloadResult & { filename: string; compressed: boolean }> {
   const shortSha = formatShortSha(record.contentSha256, 8);
   const filename = `${record.checkpointId}-${shortSha}.tar.gz`;
   const manifest = {
     schemaVersion: "1.3.0-demo",
     runtimeKey: record.runtimeKey,
+    tenantScope: record.tenantScope ?? "default",
     checkpointId: record.checkpointId,
     parentId: record.parentId ?? null,
     appVersion: record.appVersion,
@@ -624,10 +688,12 @@ export async function buildCheckpointArchiveBlob(
       copy.set(tarBytes);
       await writer.write(copy);
       await writer.close();
-      const compressedBytes = await new Response(cs.readable).arrayBuffer();
+      const compressedBytes = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+      const sha256 = (await computeSha256Hex(compressedBytes)) ?? record.archiveSha256 ?? null;
       return {
         blob: new Blob([compressedBytes], { type: "application/gzip" }),
         filename,
+        sha256,
         compressed: true,
       };
     } catch {
@@ -635,9 +701,12 @@ export async function buildCheckpointArchiveBlob(
     }
   }
 
+  const rawBytes = tarBytes.slice();
+  const sha256 = (await computeSha256Hex(rawBytes)) ?? record.archiveSha256 ?? null;
   return {
-    blob: new Blob([tarBytes.slice()], { type: "application/gzip" }),
+    blob: new Blob([rawBytes], { type: "application/gzip" }),
     filename,
+    sha256,
     compressed: false,
   };
 }

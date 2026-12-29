@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   CHECKPOINT_INSPECTION_DETAILS,
+  CHECKPOINT_INSPECTION_RESPONSES,
   DEMO_APP_VERSION,
   DEMO_RUNTIME_KEY,
   INITIAL_CHECKPOINT_RECORDS,
@@ -10,14 +11,19 @@ import {
 } from "../mock/checkpointMockData.js";
 import type {
   ActiveCheckpointTargetSummary,
+  CheckpointInspectionResponse,
   CheckpointRecord,
   CheckpointReviewDecision,
+  CheckpointReviewRequest,
+  CheckpointReviewResponse,
+  CheckpointStatus,
   EvolveRunRecord,
   ExperienceBankEntry,
   RuntimeRoutingPolicy,
   SuperAdminTargetSlot,
 } from "../types/checkpoint.js";
 import {
+  DEFAULT_OVERFIT_GAP_THRESHOLD,
   buildCheckpointArchiveBlob,
   formatScoreLabel,
   formatShortSha,
@@ -82,17 +88,36 @@ watch(
 );
 
 const selectedCheckpointId = ref<string>("ckpt-2026-12-004");
+const statusFilter = ref<CheckpointStatus | "all">("all");
 const selectedRunId = ref<string | null>(null);
 const reviewDecision = ref<CheckpointReviewDecision>("reject");
+const approveTargetStatus = ref<"approved" | "canary" | "active">("approved");
 const reviewReason = ref<string>("");
 const reviewError = ref<string | null>(null);
 const overrideGateConfirm = ref<boolean>(false);
 const experienceNotice = ref<string | null>(null);
+const lastReviewRequest = ref<CheckpointReviewRequest | null>(null);
+const lastReviewResponse = ref<CheckpointReviewResponse | null>(null);
 const archiveDownloading = ref<boolean>(false);
 const archiveStatus = ref<string | null>(null);
+const archiveMeta = ref<{ filename: string; sha256: string | null } | null>(null);
 const archiveError = ref<string | null>(null);
 
-/** 按 `evolveRunId` 建立演进记录索引，用于视图侧反查 `triggerSource`。 */
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: CheckpointStatus | "all"; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "draft", label: "草稿" },
+  { value: "eval_passed", label: "评测通过待审" },
+  { value: "approved", label: "已审阅通过（待激活）" },
+  { value: "canary", label: "灰度中" },
+  { value: "active", label: "生产 active" },
+  { value: "rejected", label: "已驳回" },
+  { value: "archived", label: "已归档" },
+];
+
+const DEMO_REVIEWER_ID = "super.admin";
+const DEMO_REVIEWER_NAME = "超级管理员";
+
+/** 按 `evolveRunId` 建立演进记录索引，用于视图侧反查 `triggerSource` 与 `tenantScope`。 */
 const evolveRunById = computed<ReadonlyMap<string, EvolveRunRecord>>(() => {
   const map = new Map<string, EvolveRunRecord>();
   for (const run of evolveRuns.value) {
@@ -106,10 +131,38 @@ function getRunTriggerSource(evolveRunId: string): string {
   return evolveRunById.value.get(evolveRunId)?.triggerSource ?? "unknown";
 }
 
+/** 从原始演进记录反查租户作用域。 */
+function getRunTenantScope(evolveRunId: string): string {
+  return evolveRunById.value.get(evolveRunId)?.tenantScope ?? routingPolicy.value.tenantScope ?? "default";
+}
+
 /** 判断指定 Checkpoint 是否显式未通过三集合门禁（`gatePassed === false`）。 */
 function isGateFailed(record: CheckpointRecord | null | undefined): boolean {
   return record?.evalSummary?.gatePassed === false;
 }
+
+/** 判断指定 Checkpoint 是否存在过拟合嫌疑（显式标记或诊断集高出留出集达阈值）。 */
+function isOverfitSuspected(record: CheckpointRecord | null | undefined): boolean {
+  const summary = record?.evalSummary;
+  if (!summary) return false;
+  if (summary.overfitSuspected === true) return true;
+  if (
+    typeof summary.diagScore === "number" &&
+    typeof summary.holdoutScore === "number" &&
+    Number.isFinite(summary.diagScore) &&
+    Number.isFinite(summary.holdoutScore)
+  ) {
+    return summary.diagScore - summary.holdoutScore >= DEFAULT_OVERFIT_GAP_THRESHOLD;
+  }
+  return false;
+}
+
+const filteredCheckpoints = computed<CheckpointRecord[]>(() => {
+  if (statusFilter.value === "all") {
+    return checkpoints.value;
+  }
+  return checkpoints.value.filter((item) => item.status === statusFilter.value);
+});
 
 const seriesState = computed(() =>
   normalizeCheckpointSeriesState(evolveRuns.value, {
@@ -154,12 +207,37 @@ const selectedCheckpoint = computed<CheckpointRecord | null>(() =>
 );
 
 const selectedGateFailed = computed<boolean>(() => isGateFailed(selectedCheckpoint.value));
+const selectedOverfitSuspected = computed<boolean>(() => isOverfitSuspected(selectedCheckpoint.value));
+const selectedTriggerSource = computed<string | null>(() => {
+  const runId = selectedCheckpoint.value?.evolveRunId;
+  if (!runId) return null;
+  return getRunTriggerSource(runId);
+});
 
 const requiresReason = computed<boolean>(
   () => reviewDecision.value === "reject" || (reviewDecision.value === "approve" && selectedGateFailed.value)
 );
 
-watch([selectedCheckpointId, reviewDecision], () => {
+/** 根据当前 Checkpoint 生命周期阶段推断默认批准目标状态。 */
+function defaultTargetStatusFor(record: CheckpointRecord | null | undefined): "approved" | "canary" | "active" {
+  if (!record) return "approved";
+  if (record.status === "canary" || record.status === "approved") {
+    return "active";
+  }
+  return "approved";
+}
+
+watch(
+  selectedCheckpointId,
+  () => {
+    approveTargetStatus.value = defaultTargetStatusFor(selectedCheckpoint.value);
+    overrideGateConfirm.value = false;
+    reviewError.value = null;
+  },
+  { immediate: true }
+);
+
+watch(reviewDecision, () => {
   overrideGateConfirm.value = false;
   reviewError.value = null;
 });
@@ -169,6 +247,20 @@ const selectedDetail = computed(() => {
   if (!id) return undefined;
   return CHECKPOINT_INSPECTION_DETAILS[id];
 });
+
+const selectedInspection = computed<CheckpointInspectionResponse | null>(() => {
+  const id = selectedCheckpoint.value?.checkpointId;
+  if (!id) return null;
+  return CHECKPOINT_INSPECTION_RESPONSES[id] ?? null;
+});
+
+const selectedManifestJson = computed<string>(() =>
+  selectedInspection.value?.manifest ? JSON.stringify(selectedInspection.value.manifest, null, 2) : "null"
+);
+
+const selectedEvalReportJson = computed<string>(() =>
+  selectedInspection.value?.evalReport ? JSON.stringify(selectedInspection.value.evalReport, null, 2) : "null"
+);
 
 const ungradedHoldoutCount = computed(
   () => seriesState.value.points.length - seriesState.value.summary.holdoutScore.count
@@ -202,14 +294,16 @@ function handleSelectCheckpoint(checkpointId: string): void {
   overrideGateConfirm.value = false;
   reviewError.value = null;
   archiveStatus.value = null;
+  archiveMeta.value = null;
   archiveError.value = null;
 }
 
-/** 状态中文标签映射。 */
+/** 状态中文标签映射（区分 `approved` 已审阅待激活与 `active` 线上激活）。 */
 function statusLabel(status: CheckpointRecord["status"]): string {
   const map: Record<CheckpointRecord["status"], string> = {
     draft: "草稿",
     eval_passed: "评测通过待审",
+    approved: "已审阅通过（待激活）",
     canary: "灰度中",
     active: "生产 active",
     rejected: "已驳回",
@@ -226,18 +320,20 @@ function originLabel(origin: CheckpointRecord["origin"]): string {
 /**
  * 提交 Approve / Reject 人工裁决表单：
  * - 当选择 `reject` 时，强制要求填写非空驳回理由；
- * - 成功后原地更新模拟 Checkpoint 状态与路由指针，并写入模拟跨代经验库 R 提示。
+ * - 当 `evalSummary.gatePassed === false` 且选择 `approve` 时，强制勾选风险确认并传递 `forceOverride: true` 与非空 `reason`；
+ * - 构造对齐 `v1.3.0-rc.2` 的 `CheckpointReviewRequest`（含 `targetStatus` / `forceOverride` / `reviewedByName`）并回显响应元数据。
  */
 function handleSubmitReview(): void {
   const target = selectedCheckpoint.value;
   if (!target) return;
 
   const trimmedReason = reviewReason.value.trim();
+  const isGateOverride = reviewDecision.value === "approve" && isGateFailed(target);
   if (reviewDecision.value === "reject" && !trimmedReason) {
     reviewError.value = "驳回（Reject）必须填写驳回理由，以便沉淀至跨代经验库 R。";
     return;
   }
-  if (reviewDecision.value === "approve" && isGateFailed(target)) {
+  if (isGateOverride) {
     if (!overrideGateConfirm.value || !trimmedReason) {
       reviewError.value =
         "该版本未通过三集合门禁（gatePassed = false）：为防误批，请先勾选风险确认并填写强制批准理由。";
@@ -249,53 +345,80 @@ function handleSubmitReview(): void {
   const nowIso = new Date().toISOString();
   const nextNote =
     trimmedReason ||
-    `人工审批通过（${target.checkpointId}），允许进入下一发布阶段。`;
+    `人工审批通过（${target.checkpointId}），目标状态：${approveTargetStatus.value}。`;
+
+  const requestPayload: CheckpointReviewRequest = {
+    decision: reviewDecision.value,
+    reason: nextNote,
+    runtimeKey: target.runtimeKey,
+    tenantScope: target.tenantScope ?? routingPolicy.value.tenantScope,
+    ...(reviewDecision.value === "approve" ? { targetStatus: approveTargetStatus.value } : {}),
+    ...(isGateOverride ? { forceOverride: true } : {}),
+    reviewedBy: DEMO_REVIEWER_ID,
+    reviewedByName: DEMO_REVIEWER_NAME,
+  };
+  lastReviewRequest.value = requestPayload;
 
   let nextStatus: CheckpointRecord["status"] = target.status;
   if (reviewDecision.value === "reject") {
     nextStatus = "rejected";
-  } else if (target.status === "eval_passed" || target.status === "draft") {
-    nextStatus = "canary";
-    routingPolicy.value = {
-      ...routingPolicy.value,
-      canaryRules: [
-        {
-          checkpointId: target.checkpointId,
-          percentage: 15,
-          allowRoles: ["super_admin"],
-        },
-      ],
-      updatedBy: "super.admin",
-      updatedAt: nowIso,
-    };
-  } else if (target.status === "canary") {
-    nextStatus = "active";
-    const previousActiveId = routingPolicy.value.activeCheckpointId;
-    checkpoints.value = checkpoints.value.map((item) => {
-      if (item.checkpointId === previousActiveId && item.checkpointId !== target.checkpointId) {
-        return { ...item, status: "archived" };
-      }
-      return item;
-    });
-    routingPolicy.value = {
-      ...routingPolicy.value,
-      activeCheckpointId: target.checkpointId,
-      canaryRules: [],
-      updatedBy: "super.admin",
-      updatedAt: nowIso,
-    };
-    localTarget.value = "active";
-    emit("update:selectedTarget", "active");
+  } else {
+    nextStatus = approveTargetStatus.value;
+    if (nextStatus === "canary") {
+      routingPolicy.value = {
+        ...routingPolicy.value,
+        canaryRules: [
+          {
+            checkpointId: target.checkpointId,
+            percentage: 15,
+            allowRoles: ["super_admin"],
+          },
+        ],
+        updatedBy: DEMO_REVIEWER_ID,
+        updatedAt: nowIso,
+      };
+    } else if (nextStatus === "active") {
+      const previousActiveId = routingPolicy.value.activeCheckpointId;
+      checkpoints.value = checkpoints.value.map((item) => {
+        if (item.checkpointId === previousActiveId && item.checkpointId !== target.checkpointId) {
+          return { ...item, status: "archived" };
+        }
+        return item;
+      });
+      routingPolicy.value = {
+        ...routingPolicy.value,
+        activeCheckpointId: target.checkpointId,
+        canaryRules: [],
+        updatedBy: DEMO_REVIEWER_ID,
+        updatedAt: nowIso,
+      };
+      localTarget.value = "active";
+      emit("update:selectedTarget", "active");
+    }
   }
+
+  const responsePayload: CheckpointReviewResponse = {
+    checkpointId: target.checkpointId,
+    status: nextStatus,
+    decision: reviewDecision.value,
+    archiveSha256: target.archiveSha256 ?? null,
+    reviewNote: nextNote,
+    reviewedBy: DEMO_REVIEWER_ID,
+    reviewedByName: DEMO_REVIEWER_NAME,
+    reviewedAt: nowIso,
+  };
+  lastReviewResponse.value = responsePayload;
 
   checkpoints.value = checkpoints.value.map((item) =>
     item.checkpointId === target.checkpointId
       ? {
           ...item,
-          status: nextStatus,
-          reviewNote: nextNote,
-          reviewedBy: "super.admin",
-          reviewedAt: nowIso,
+          status: responsePayload.status,
+          archiveSha256: responsePayload.archiveSha256 ?? item.archiveSha256,
+          reviewNote: responsePayload.reviewNote,
+          reviewedBy: responsePayload.reviewedBy,
+          reviewedByName: responsePayload.reviewedByName,
+          reviewedAt: responsePayload.reviewedAt,
         }
       : item
   );
@@ -306,18 +429,20 @@ function handleSubmitReview(): void {
     decision: reviewDecision.value,
     note: nextNote,
     recordedAt: nowIso,
-    recordedBy: "super.admin",
+    recordedBy: DEMO_REVIEWER_NAME,
   };
   experienceBank.value = [entry, ...experienceBank.value];
+  const overrideTag = requestPayload.forceOverride ? " · forceOverride=true" : "";
   experienceNotice.value =
     reviewDecision.value === "reject"
       ? `已驳回 ${target.checkpointId}：驳回理由已写入模拟跨代经验库 R（共 ${experienceBank.value.length} 条）。`
-      : `已批准 ${target.checkpointId}（状态更新为 ${nextStatus}）：裁决记录已同步至模拟跨代经验库 R（共 ${experienceBank.value.length} 条）。`;
+      : `已批准 ${target.checkpointId}（状态更新为 ${nextStatus}${overrideTag}）：裁决记录已同步至模拟跨代经验库 R（共 ${experienceBank.value.length} 条）。`;
   reviewReason.value = "";
   overrideGateConfirm.value = false;
+  approveTargetStatus.value = defaultTargetStatusFor({ ...target, status: nextStatus });
 }
 
-/** 一键打包并触发浏览器真 Blob 下载（`.tar.gz` 归档示范）。 */
+/** 一键打包并触发浏览器真 Blob 下载（对齐 `CheckpointArchiveDownloadResult` 元数据展示）。 */
 async function handleDownloadArchive(): Promise<void> {
   const target = selectedCheckpoint.value;
   if (!target || archiveDownloading.value) return;
@@ -325,13 +450,15 @@ async function handleDownloadArchive(): Promise<void> {
   archiveDownloading.value = true;
   archiveError.value = null;
   archiveStatus.value = null;
+  archiveMeta.value = null;
   try {
-    const { blob, filename, compressed } = await buildCheckpointArchiveBlob(
+    const { blob, filename, sha256, compressed } = await buildCheckpointArchiveBlob(
       target,
       CHECKPOINT_INSPECTION_DETAILS[target.checkpointId]
     );
     triggerBlobDownload(blob, filename);
     const modeLabel = compressed ? "gzip 压缩" : "ustar tar 回退";
+    archiveMeta.value = { filename, sha256 };
     archiveStatus.value = `已触发下载：${filename}（${blob.size} B · ${modeLabel}）`;
   } catch (err) {
     archiveError.value = `生成归档包失败：${err instanceof Error ? err.message : String(err)}`;
@@ -410,6 +537,7 @@ async function handleDownloadArchive(): Promise<void> {
                   <span class="stage-pill" :data-stage="pt.stage">{{ pt.stage }}</span>
                 </div>
                 <div class="timeline-meta">
+                  <span>租户域：<code>{{ getRunTenantScope(pt.evolveRunId) }}</code></span>
                   <span>触发源：{{ getRunTriggerSource(pt.evolveRunId) }}</span>
                   <span>Tokens：{{ pt.tokensUsed.toLocaleString("en-US") }}</span>
                   <span>成本：${{ pt.costUsd.toFixed(2) }}</span>
@@ -431,10 +559,24 @@ async function handleDownloadArchive(): Promise<void> {
         <section class="panel-card" aria-label="Checkpoint 血缘列表" data-testid="checkpoint-lineage-panel">
           <div class="panel-header">
             <h3>Checkpoint 血缘列表</h3>
-            <span class="panel-note">共 {{ checkpoints.length }} 个不可变快照</span>
+            <span class="panel-note">共 {{ filteredCheckpoints.length }} / {{ checkpoints.length }} 个不可变快照</span>
           </div>
-          <ul class="lineage-list">
-            <li v-for="item in checkpoints" :key="item.checkpointId" class="lineage-item">
+          <div class="status-filter-row" role="group" aria-label="按状态筛选 Checkpoint">
+            <button
+              v-for="opt in STATUS_FILTER_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="filter-chip"
+              :class="{ active: statusFilter === opt.value }"
+              :aria-pressed="statusFilter === opt.value"
+              :data-testid="`status-filter-${opt.value}`"
+              @click="statusFilter = opt.value"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <ul v-if="filteredCheckpoints.length" class="lineage-list">
+            <li v-for="item in filteredCheckpoints" :key="item.checkpointId" class="lineage-item">
               <button
                 type="button"
                 class="lineage-btn"
@@ -446,6 +588,13 @@ async function handleDownloadArchive(): Promise<void> {
                 <div class="lineage-top">
                   <strong class="mono">{{ item.checkpointId }}</strong>
                   <span class="lineage-badges">
+                    <span
+                      v-if="isOverfitSuspected(item)"
+                      class="overfit-pill"
+                      :data-testid="`lineage-overfit-${item.checkpointId}`"
+                    >
+                      疑似过拟合
+                    </span>
                     <span
                       v-if="isGateFailed(item)"
                       class="gate-pill-failed"
@@ -463,6 +612,7 @@ async function handleDownloadArchive(): Promise<void> {
                   </span>
                 </div>
                 <div class="lineage-meta">
+                  <span>tenantScope: <code>{{ item.tenantScope ?? "default" }}</code></span>
                   <span>parentId: <code>{{ item.parentId ?? "root" }}</code></span>
                   <span>origin: {{ originLabel(item.origin) }}</span>
                   <span>sha: <code>{{ formatShortSha(item.contentSha256, 8) }}</code></span>
@@ -470,6 +620,9 @@ async function handleDownloadArchive(): Promise<void> {
               </button>
             </li>
           </ul>
+          <p v-else class="panel-note empty-filter-note" data-testid="lineage-filter-empty">
+            当前筛选状态（{{ statusFilter }}）下暂无匹配的 Checkpoint。
+          </p>
         </section>
 
         <section
@@ -491,9 +644,31 @@ async function handleDownloadArchive(): Promise<void> {
             </button>
           </div>
 
-          <p v-if="archiveStatus" class="status-note" role="status" data-testid="archive-download-status">
-            {{ archiveStatus }}
-          </p>
+          <div class="record-meta-strip" data-testid="selected-checkpoint-meta">
+            <span>tenantScope: <code data-testid="selected-tenant-scope">{{ selectedCheckpoint.tenantScope ?? "default" }}</code></span>
+            <span v-if="selectedTriggerSource">
+              triggerSource: <code data-testid="selected-trigger-source">{{ selectedTriggerSource }}</code>
+            </span>
+            <span v-if="selectedOverfitSuspected" class="overfit-pill" data-testid="selected-overfit-badge">
+              overfitSuspected
+            </span>
+            <span v-if="selectedCheckpoint.reviewedByName">
+              审阅人：<code data-testid="selected-reviewed-by-name">{{ selectedCheckpoint.reviewedByName }}</code>
+            </span>
+            <span v-if="selectedCheckpoint.archiveSha256">
+              archiveSha: <code>{{ formatShortSha(selectedCheckpoint.archiveSha256, 8) }}</code>
+            </span>
+          </div>
+
+          <div v-if="archiveStatus" class="status-note" role="status" data-testid="archive-download-status">
+            <div>{{ archiveStatus }}</div>
+            <div v-if="archiveMeta" class="archive-meta-row">
+              <span>filename: <code data-testid="archive-download-filename">{{ archiveMeta.filename }}</code></span>
+              <span>
+                sha256: <code data-testid="archive-download-sha256">{{ archiveMeta.sha256 ?? "unavailable" }}</code>
+              </span>
+            </div>
+          </div>
           <p v-if="archiveError" class="error-note" role="alert" data-testid="archive-download-error">
             {{ archiveError }}
           </p>
@@ -524,6 +699,57 @@ async function handleDownloadArchive(): Promise<void> {
             </div>
           </div>
 
+          <div v-if="selectedInspection" class="inspection-preview-block" data-testid="inspection-preview-panel">
+            <div class="evidence-title">
+              在线只读预览（CheckpointInspectionResponse）
+              <span v-if="selectedInspection.integritySha256" class="panel-note mono">
+                · integrity: {{ formatShortSha(selectedInspection.integritySha256, 8) }}
+              </span>
+            </div>
+            <div
+              v-if="selectedInspection.truncated"
+              class="truncated-banner"
+              role="alert"
+              data-testid="inspection-truncated-warning"
+            >
+              <strong>预览内容已截断（truncated = true）：</strong>
+              <span>{{ (selectedInspection.truncationReasons ?? []).join("；") || "超出在线预览上限，请下载归档包查看完整内容。" }}</span>
+            </div>
+            <div class="inspection-grid">
+              <div class="inspection-section">
+                <div class="inspection-label">manifest</div>
+                <pre class="inspection-pre" data-testid="inspection-manifest">{{ selectedManifestJson }}</pre>
+              </div>
+              <div class="inspection-section">
+                <div class="inspection-label">evalReport</div>
+                <pre class="inspection-pre" data-testid="inspection-eval-report">{{ selectedEvalReportJson }}</pre>
+              </div>
+            </div>
+            <div v-if="selectedInspection.evidenceMarkdown" class="inspection-section">
+              <div class="inspection-label">evidenceMarkdown</div>
+              <pre class="inspection-pre" data-testid="inspection-evidence-md">{{ selectedInspection.evidenceMarkdown }}</pre>
+            </div>
+            <div v-if="selectedInspection.patches?.length" class="inspection-section">
+              <div class="inspection-label">patches（{{ selectedInspection.patches.length }}）</div>
+              <div
+                v-for="patch in selectedInspection.patches"
+                :key="patch.name"
+                class="patch-card"
+                data-testid="inspection-patch-item"
+              >
+                <div class="patch-head mono">
+                  <strong>{{ patch.name }}</strong>
+                  <span v-if="patch.path" class="panel-note">{{ patch.path }}</span>
+                </div>
+                <pre class="inspection-pre">{{ patch.content }}</pre>
+              </div>
+            </div>
+            <div v-if="selectedInspection.surfaceDiff" class="inspection-section">
+              <div class="inspection-label">surfaceDiff</div>
+              <pre class="inspection-pre" data-testid="inspection-surface-diff">{{ selectedInspection.surfaceDiff }}</pre>
+            </div>
+          </div>
+
           <form class="review-form" novalidate @submit.prevent="handleSubmitReview">
             <fieldset class="decision-fieldset">
               <legend>人工裁决（Approve / Reject）</legend>
@@ -551,6 +777,23 @@ async function handleDownloadArchive(): Promise<void> {
                 Reject（驳回并必填理由）
               </label>
             </fieldset>
+
+            <label
+              v-if="reviewDecision === 'approve'"
+              class="target-status-row"
+              data-testid="review-target-status-wrap"
+            >
+              <span>审批目标状态（<code>targetStatus</code>）：</span>
+              <select
+                v-model="approveTargetStatus"
+                class="target-status-select"
+                data-testid="review-target-status-select"
+              >
+                <option value="approved">approved（已审阅通过待激活/冷更新）</option>
+                <option value="canary">canary（进入灰度发布）</option>
+                <option value="active">active（直接线上激活）</option>
+              </select>
+            </label>
 
             <label
               v-if="reviewDecision === 'approve' && selectedGateFailed"
@@ -612,6 +855,15 @@ async function handleDownloadArchive(): Promise<void> {
             {{ experienceNotice }}
           </div>
 
+          <div
+            v-if="lastReviewRequest"
+            class="last-review-block"
+            data-testid="last-review-payload"
+          >
+            <div class="evidence-title">最近提交的审阅契约载荷</div>
+            <pre class="inspection-pre">{{ JSON.stringify({ request: lastReviewRequest, response: lastReviewResponse }, null, 2) }}</pre>
+          </div>
+
           <div class="experience-list-block">
             <div class="evidence-title">模拟跨代经验库 R（{{ experienceBank.length }} 条）</div>
             <ul class="experience-list">
@@ -627,9 +879,9 @@ async function handleDownloadArchive(): Promise<void> {
     </div>
 
     <footer class="compat-note">
-      契约说明：当前视图使用薄类型接口对齐 <code>agent-web-core</code> <code>M46b</code> 精确字段名
-      （<code>CheckpointSeriesState</code>、<code>CheckpointRecord</code>、<code>EvolveRunRecord</code>、<code>RuntimeRoutingPolicy</code>），
-      零新增重型图表或后台依赖；待 <code>v1.3.0</code> 发版后可直接切换为从 <code>@tidaltolabs/agent-client</code> /
+      契约说明：当前视图使用薄类型接口对齐 <code>agent-web-core</code> <code>v1.3.0-rc.2</code> 精确字段名
+      （<code>CheckpointSeriesState</code>、<code>CheckpointRecord</code>、<code>CheckpointInspectionResponse</code>、<code>CheckpointArchiveDownloadResult</code>、<code>EvolveRunRecord</code>、<code>RuntimeRoutingPolicy</code>），
+      零新增重型图表或后台依赖；待依赖升级对齐后可直接切换为从 <code>@tidaltolabs/agent-client</code> /
       <code>@tidaltolabs/agent-state</code> 直引。
     </footer>
   </div>
@@ -731,6 +983,8 @@ async function handleDownloadArchive(): Promise<void> {
 }
 .timeline-btn:focus-visible,
 .lineage-btn:focus-visible,
+.filter-chip:focus-visible,
+.target-status-select:focus-visible,
 .download-btn:focus-visible,
 .submit-btn:focus-visible,
 .reason-textarea:focus-visible {
@@ -751,8 +1005,144 @@ async function handleDownloadArchive(): Promise<void> {
 }
 .lineage-badges {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+.status-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.filter-chip {
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  font-size: 11px;
+}
+.filter-chip.active {
+  border-color: #2563eb;
+  background: #dbeafe;
+  color: #1e40af;
+  font-weight: 600;
+}
+.empty-filter-note {
+  margin: 4px 0 0;
+}
+.overfit-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ffedd5;
+  border: 1px solid #fdba74;
+  color: #c2410c;
+}
+.record-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 11px;
+  color: #334155;
+}
+.archive-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #064e3b;
+}
+.inspection-preview-block {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 10px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.truncated-banner {
+  padding: 7px 9px;
+  border: 1px solid #fbbf24;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.inspection-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.inspection-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.inspection-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.inspection-pre {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 11px;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #0f172a;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow: auto;
+}
+.patch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.patch-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: #1e293b;
+}
+.target-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #1e293b;
+}
+.target-status-select {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: #fff;
+  color: #0f172a;
+}
+.last-review-block {
+  margin-top: 10px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 8px;
 }
 .gate-pill-failed {
   padding: 2px 7px;
@@ -817,6 +1207,10 @@ async function handleDownloadArchive(): Promise<void> {
 .exp-badge[data-decision="approve"] {
   background: #dcfce7;
   color: #166534;
+}
+.status-pill[data-status="approved"] {
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 .stage-pill[data-stage="awaiting_review"],
 .status-pill[data-status="canary"],
