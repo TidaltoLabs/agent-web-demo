@@ -1,0 +1,198 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import AgentWorkbench from "../src/components/AgentWorkbench.vue";
+import CheckpointObservabilityView from "../src/components/CheckpointObservabilityView.vue";
+import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
+import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
+import {
+  buildConvergenceSeriesLines,
+  buildSegmentedSvgPaths,
+  detectOverfitWarnings,
+  formatScoreLabel,
+  normalizeCheckpointSeriesState,
+  toNullableFiniteScore,
+} from "../src/types/checkpoint.js";
+
+describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("纯函数严格保留 null 未评分断点，禁止将缺失值伪造为 0", () => {
+    expect(toNullableFiniteScore(null)).toBeNull();
+    expect(toNullableFiniteScore(undefined)).toBeNull();
+    expect(toNullableFiniteScore("")).toBeNull();
+    expect(toNullableFiniteScore("   ")).toBeNull();
+    expect(toNullableFiniteScore(Number.NaN)).toBeNull();
+    expect(toNullableFiniteScore(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(toNullableFiniteScore(0)).toBe(0);
+    expect(toNullableFiniteScore("0.8500")).toBe(0.85);
+    expect(formatScoreLabel(null)).toBe("未评分");
+    expect(formatScoreLabel(0)).toBe("0.000");
+
+    const series = normalizeCheckpointSeriesState(INITIAL_EVOLVE_RUNS);
+    expect(series.points).toHaveLength(5);
+    expect(series.points[2]?.evolveRunId).toBe("evolve_run_003");
+    expect(series.points[2]?.regressionScore).toBeNull();
+    expect(series.points[2]?.holdoutScore).toBeNull();
+    expect(series.summary.holdoutScore.count).toBe(4);
+    expect(series.summary.regressionScore.count).toBe(4);
+
+    const lines = buildConvergenceSeriesLines(series);
+    expect(lines.holdoutScore).toEqual([0.76, 0.81, null, 0.87, 0.72]);
+    expect(lines.gradedCounts).toEqual({
+      diagScore: 5,
+      regressionScore: 4,
+      holdoutScore: 4,
+    });
+
+    // 验证 SVG 路径在 index=2 的 null 断点处被拆分为两段，且未落点到 y=200（对应分值 0）
+    const segmented = buildSegmentedSvgPaths(
+      lines.holdoutScore,
+      (i) => i * 100,
+      (v) => (1 - v) * 200
+    );
+    expect(segmented.segments).toHaveLength(2);
+    expect(segmented.nullIndices).toEqual([2]);
+    expect(segmented.validPoints).toHaveLength(4);
+    expect(segmented.pathD.match(/\bM\b/g)).toHaveLength(2);
+    expect(segmented.validPoints.some((p) => p.index === 2)).toBe(false);
+
+    // 验证过拟合检测识别出 evolve_run_005（diag=0.96, holdout=0.72, gap=0.24）
+    const warnings = detectOverfitWarnings(series);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.evolveRunId).toBe("evolve_run_005");
+    expect(warnings[0]?.gap).toBeCloseTo(0.24, 5);
+  });
+
+  it("ConvergenceLineChart 正确渲染 null 断点断开的 SVG 路径与过拟合警示", async () => {
+    const series = normalizeCheckpointSeriesState(INITIAL_EVOLVE_RUNS);
+    const wrapper = mount(ConvergenceLineChart, {
+      props: { series },
+    });
+
+    // holdout 与 regression 均在 index=2 为 null，因此各自的 pathD 必须包含 2 个 M 命令（断开成 2 段）
+    const holdoutPath = wrapper.get('[data-testid="series-path-holdout"]').attributes("d") ?? "";
+    const regPath = wrapper.get('[data-testid="series-path-regression"]').attributes("d") ?? "";
+    expect(holdoutPath.match(/\bM\b/g)).toHaveLength(2);
+    expect(regPath.match(/\bM\b/g)).toHaveLength(2);
+
+    // 有效圆点数量严格等于非 null 样本数（绝不在 null 处画 y=0 假点）
+    expect(wrapper.findAll('[data-testid="point-diag"]')).toHaveLength(5);
+    expect(wrapper.findAll('[data-testid="point-regression"]')).toHaveLength(4);
+    expect(wrapper.findAll('[data-testid="point-holdout"]')).toHaveLength(4);
+
+    // null 断点警示带与读数条显式展示 "未评分"
+    expect(wrapper.findAll('[data-testid="null-gap-marker"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="chart-point-btn-evolve_run_003"]').trigger("click");
+    const readout = wrapper.get('[data-testid="chart-inspect-readout"]').text();
+    expect(readout).toContain("holdout：未评分");
+    expect(readout).toContain("regression：未评分");
+
+    // 过拟合警示横幅与高亮标记存在
+    expect(wrapper.get('[data-testid="overfit-warning-banner"]').text()).toContain("过拟合");
+    expect(wrapper.findAll('[data-testid="overfit-point-marker"]')).toHaveLength(1);
+  });
+
+  it("Reject 裁决强制校验必填理由，提交后更新状态与模拟跨代经验库 R 提示", async () => {
+    const wrapper = mount(CheckpointObservabilityView);
+
+    // 默认选中待裁决且疑似过拟合的 ckpt-2026-12-004，默认动作 reject
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("评测通过待审");
+
+    // 空理由或纯空白提交均应被拦截
+    await wrapper.get('[data-testid="review-reason-input"]').setValue("   ");
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.get('[data-testid="review-validation-error"]').text()).toContain("必须填写驳回理由");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("评测通过待审");
+    expect(wrapper.find('[data-testid="experience-bank-notice"]').exists()).toBe(false);
+
+    // 填写理由后提交成功，状态变为已驳回并写入模拟跨代经验库 R
+    await wrapper.get('[data-testid="review-reason-input"]').setValue("诊断集字面过拟合，留出集骤降 0.15");
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.find('[data-testid="review-validation-error"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("已驳回");
+    expect(wrapper.get('[data-testid="experience-bank-notice"]').text()).toContain("模拟跨代经验库 R");
+    expect(wrapper.get('[data-testid="experience-bank-notice"]').text()).toContain("共 2 条");
+
+    // Approve 路径：选中 canary 版本 ckpt-2026-12-003 批准晋升为 active
+    await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
+    await wrapper.get('[data-testid="review-radio-approve"]').setValue(true);
+    await wrapper.get("form.review-form").trigger("submit.prevent");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-003"]').text()).toContain("生产 active");
+    expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-002"]').text()).toContain("已归档");
+    expect(wrapper.get('[data-testid="experience-bank-notice"]').text()).toContain("共 3 条");
+  });
+
+  it("超管调试栏切换 active / canary 联动当前指纹与 AgentWorkbench 顶栏徽章", async () => {
+    const wrapper = mount(AgentWorkbench);
+
+    // 默认处于既有聊天/HITL 视图，徽章显示 active 槽位与短指纹
+    expect(wrapper.get('[data-testid="workbench-pinned-checkpoint-badge"]').text()).toContain("active");
+    expect(wrapper.get('[data-testid="workbench-pinned-checkpoint-badge"]').text()).toContain("a3f9c21d");
+    expect(wrapper.get('[data-testid="tab-chat-workbench"]').attributes("aria-selected")).toBe("true");
+
+    // 切换至演进可观测视图
+    await wrapper.get('[data-testid="tab-evolve-observability"]').trigger("click");
+    expect(wrapper.get('[data-testid="tab-evolve-observability"]').attributes("aria-selected")).toBe("true");
+    expect(wrapper.get('[data-testid="debug-active-sha"]').text()).toBe("a3f9c21d");
+    expect(wrapper.get('[data-testid="debug-canary-sha"]').text()).toBe("d82b71e4");
+    expect(wrapper.get('[data-testid="debug-switch-active"]').attributes("aria-pressed")).toBe("true");
+
+    // 切换至 canary 实测版本，验证调试栏、KPI 卡片与工作台徽章全链路联动
+    await wrapper.get('[data-testid="debug-switch-canary"]').trigger("click");
+    expect(wrapper.get('[data-testid="debug-switch-canary"]').attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get('[data-testid="debug-current-target"]').text()).toContain("canary");
+    expect(wrapper.get('[data-testid="debug-current-target"]').text()).toContain("d82b71e4");
+    expect(wrapper.get('[data-testid="kpi-target-sha"]').text()).toContain("canary · d82b71e4");
+    expect(wrapper.get('[data-testid="workbench-pinned-checkpoint-badge"]').text()).toContain("canary");
+    expect(wrapper.get('[data-testid="workbench-pinned-checkpoint-badge"]').text()).toContain("d82b71e4");
+
+    // 切回聊天视图仍保留已切换的实测徽章与全部 7 大剧本入口
+    await wrapper.get('[data-testid="tab-chat-workbench"]').trigger("click");
+    expect(wrapper.findAll(".scenario-btn").length).toBeGreaterThanOrEqual(7);
+    expect(wrapper.get('[data-testid="workbench-pinned-checkpoint-badge"]').text()).toContain("canary");
+  });
+
+  it("一键下载 .tar.gz 归档包生成真实 Blob 并触发浏览器下载语义", async () => {
+    vi.useFakeTimers();
+    let capturedBlob: Blob | null = null;
+    let capturedFilename = "";
+    const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockImplementation((obj) => {
+      capturedBlob = obj as Blob;
+      return "blob:http://demo.local/ckpt-archive-1";
+    });
+    const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      capturedFilename = this.download;
+    });
+
+    const wrapper = mount(CheckpointObservabilityView);
+    await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
+    await wrapper.get('[data-testid="download-checkpoint-archive-btn"]').trigger("click");
+    await flushPromises();
+
+    // 等待异步 CompressionStream 完成（若运行环境启用）
+    for (let i = 0; i < 10 && createUrlSpy.mock.calls.length === 0; i += 1) {
+      await vi.advanceTimersByTimeAsync(10);
+      await flushPromises();
+    }
+
+    expect(createUrlSpy).toHaveBeenCalledTimes(1);
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(capturedFilename).toBe("ckpt-2026-12-003-d82b71e4.tar.gz");
+    expect(capturedBlob).toBeInstanceOf(Blob);
+    expect(capturedBlob!.type).toBe("application/gzip");
+    expect(capturedBlob!.size).toBeGreaterThan(0);
+
+    expect(wrapper.get('[data-testid="archive-download-status"]').text()).toContain(
+      "已触发下载：ckpt-2026-12-003-d82b71e4.tar.gz"
+    );
+
+    vi.advanceTimersByTime(1000);
+    expect(revokeUrlSpy).toHaveBeenCalledWith("blob:http://demo.local/ckpt-archive-1");
+  });
+});

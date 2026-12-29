@@ -3,9 +3,13 @@ import type { HitlAction } from "@tidaltolabs/agent-protocol";
 import { isHitlTurnResolved } from "@tidaltolabs/agent-state";
 import { computed, ref } from "vue";
 import { useAgentWorkbench, type UseAgentWorkbenchOptions } from "../composables/useAgentWorkbench.js";
+import { INITIAL_CHECKPOINT_RECORDS, INITIAL_ROUTING_POLICY } from "../mock/checkpointMockData.js";
 import { DEMO_SCENARIOS, type DemoScenarioMeta } from "../mock/mockFetch.js";
+import type { ActiveCheckpointTargetSummary, SuperAdminTargetSlot } from "../types/checkpoint.js";
+import { formatShortSha } from "../types/checkpoint.js";
 import AsyncTaskPanel from "./AsyncTaskPanel.vue";
 import AuditObserverPanel from "./AuditObserverPanel.vue";
+import CheckpointObservabilityView from "./CheckpointObservabilityView.vue";
 import ReportReaderDrawer from "./ReportReaderDrawer.vue";
 import TurnMessageCard from "./TurnMessageCard.vue";
 
@@ -45,6 +49,25 @@ const {
 } = useAgentWorkbench(props.workbenchOptions);
 
 const promptInput = ref<string>(DEMO_SCENARIOS[0]?.defaultPrompt ?? "");
+
+/** 顶层视图切换：默认进入既有聊天/HITL 样板，零回归。 */
+const activeWorkbenchTab = ref<"chat" | "evolve">("chat");
+/** 超管调试栏实测目标槽位（`active` / `canary`），跨视图同步显示徽章。 */
+const superAdminTarget = ref<SuperAdminTargetSlot>("active");
+const initialActiveCkpt = INITIAL_CHECKPOINT_RECORDS.find(
+  (c) => c.checkpointId === INITIAL_ROUTING_POLICY.activeCheckpointId
+);
+const targetSummary = ref<ActiveCheckpointTargetSummary>({
+  slot: "active",
+  runtimeKey: INITIAL_ROUTING_POLICY.runtimeKey,
+  checkpointId: initialActiveCkpt?.checkpointId ?? INITIAL_ROUTING_POLICY.activeCheckpointId,
+  checkpointSha: formatShortSha(initialActiveCkpt?.contentSha256, 8),
+  status: initialActiveCkpt?.status ?? "active",
+});
+
+function handleTargetSummaryChange(summary: ActiveCheckpointTargetSummary): void {
+  targetSummary.value = summary;
+}
 
 /** 过滤掉与当前活跃轮次 `runId` 重合的末条助手历史记录，避免双渲染。 */
 const visibleHistoryTurns = computed(() => {
@@ -152,6 +175,43 @@ async function handleHitlMultiResolve(
       </div>
     </header>
 
+    <nav class="view-tabs-bar" aria-label="工作台视图切换" data-testid="workbench-view-tabs">
+      <div class="view-tabs-group" role="tablist" aria-label="样板视图">
+        <button
+          type="button"
+          role="tab"
+          class="view-tab-btn"
+          :class="{ active: activeWorkbenchTab === 'chat' }"
+          :aria-selected="activeWorkbenchTab === 'chat'"
+          data-testid="tab-chat-workbench"
+          @click="activeWorkbenchTab = 'chat'"
+        >
+          对话与 HITL 样板
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="view-tab-btn"
+          :class="{ active: activeWorkbenchTab === 'evolve' }"
+          :aria-selected="activeWorkbenchTab === 'evolve'"
+          data-testid="tab-evolve-observability"
+          @click="activeWorkbenchTab = 'evolve'"
+        >
+          演进可观测与 Checkpoint
+        </button>
+      </div>
+      <span
+        class="pinned-target-pill"
+        :data-slot="targetSummary.slot"
+        data-testid="workbench-pinned-checkpoint-badge"
+      >
+        实测槽位：<strong>{{ targetSummary.slot }}</strong> · {{ targetSummary.checkpointId }}
+        (<code>{{ targetSummary.checkpointSha }}</code>)
+      </span>
+    </nav>
+
+    <div v-show="activeWorkbenchTab === 'chat'" data-testid="chat-workbench-pane">
+
     <section v-if="conversations.length > 0" class="conv-bar">
       <span class="conv-bar-label">会话历史/快照：</span>
       <div v-for="c in conversations" :key="c.conversationUid" class="conv-tab-group">
@@ -254,6 +314,14 @@ async function handleHitlMultiResolve(
         </div>
       </aside>
     </main>
+    </div>
+
+    <div v-show="activeWorkbenchTab === 'evolve'" data-testid="evolve-observability-pane">
+      <CheckpointObservabilityView
+        v-model:selected-target="superAdminTarget"
+        @target-summary-change="handleTargetSummaryChange"
+      />
+    </div>
 
     <ReportReaderDrawer
       :open="activeReaderTask !== null"
@@ -283,6 +351,51 @@ async function handleHitlMultiResolve(
 .topbar h1 {
   margin: 0 0 4px;
   font-size: 18px;
+}
+.view-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.view-tabs-group {
+  display: inline-flex;
+  gap: 6px;
+}
+.view-tab-btn {
+  padding: 6px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.view-tab-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+.view-tab-btn.active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+.pinned-target-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.pinned-target-pill[data-slot="canary"] {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
 }
 .mode-switch {
   display: flex;
