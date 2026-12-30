@@ -12,12 +12,21 @@ const DROP_TAGS = new Set([
   "textarea", "select", "svg", "math", "template", "base", "meta", "link", "frameset", "frame",
   "noembed", "noframes", "noscript", "xmp", "plaintext", "title",
 ]);
-const DROP_ATTRS = new Set(["srcdoc", "formaction", "style", "srcset", "poster", "ping", "xlink:href", "action", "data", "background"]);
+const DROP_ATTRS = new Set([
+  "srcdoc", "formaction", "style", "srcset", "poster", "ping",
+  "xlink:href", "action", "data", "background", "attributionsrc",
+]);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[a-z0-9+/=]+$/i;
+const SAFE_DATA_FONT_RE =
+  /^data:(?:font\/(?:woff2?|ttf|otf)|application\/(?:font-woff2?|x-font-(?:ttf|woff)));base64,[a-z0-9+/=]+$/i;
 const URL_INVISIBLE_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff]+/g;
 const STYLE_BREAKOUT_RE = /<\s*\/?\s*(?:style|script)\b|\\0{0,4}3c\s*\/?\s*(?:style|script)/gi;
-const SAFE_TAG_NAME_RE = /^[a-z][a-z0-9-]*$/;
-const SAFE_ATTR_NAME_RE = /^[a-z][a-z0-9_-]*$/;
+const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+const CSS_IMPORT_RE = /@import\b[^;]*(?:;|$)/gi;
+const CSS_URL_FUNC_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*(?:\)|$)/gi;
+const CSS_ESCAPED_RISK_RE = /@import\b|url\s*\(/i;
+const SAFE_TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9-]*$/;
+const SAFE_ATTR_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 function decodeBasicHtmlEntities(raw: string): string {
   return raw
@@ -47,9 +56,41 @@ function stripBreakoutsToFixpoint(input: string): string {
   }
 }
 
-/** 净化 `<style>` 文本：循环剥离闭合逃逸并转义残留 `<`，确保不可逃逸出 `<style>` 标签。 */
+/** 还原 CSS 反斜杠转义，用于检测 `\75 rl(...)` 或 `\@import` 等混淆外带绕过。 */
+function normalizeCssTokenForCheck(raw: string): string {
+  return raw
+    .replace(/\\([0-9a-f]{1,6})\s?/gi, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    })
+    .replace(/\\([\s\S])/g, "$1")
+    .toLowerCase();
+}
+
+/**
+ * 净化 `<head><style>` 文本：
+ * - 循环剥离 `</style>` / `<script>` 逃逸；
+ * - 剥离 CSS 注释、`@import` 与非安全 `data:` 的外带 `url(...)`（保留合法颜色/布局/内联图片字体规则）；
+ * - 若解码转义后仍残留 `@import` 或 `url(`，则 fail-closed 清空样式块；
+ * - 最终转义残留 `<`，确保不可逃逸出 `<style>` 标签。
+ */
 function sanitizeStyleBlock(css: string): string {
-  return stripBreakoutsToFixpoint(css).replaceAll("<", "\\3c ").trim();
+  let prev = stripBreakoutsToFixpoint(css).replace(CSS_COMMENT_RE, "");
+  for (;;) {
+    const next = prev
+      .replace(CSS_IMPORT_RE, "")
+      .replace(CSS_URL_FUNC_RE, (match, doubleQuoted?: string, singleQuoted?: string, bare?: string) => {
+        const arg = (doubleQuoted ?? singleQuoted ?? bare ?? "").trim();
+        return match.endsWith(")") && (SAFE_DATA_IMAGE_RE.test(arg) || SAFE_DATA_FONT_RE.test(arg)) ? match : "none";
+      });
+    if (next === prev) break;
+    prev = next;
+  }
+  const withoutSafeUrls = prev.replace(CSS_URL_FUNC_RE, "none");
+  if (CSS_ESCAPED_RISK_RE.test(normalizeCssTokenForCheck(withoutSafeUrls))) {
+    return "";
+  }
+  return prev.replaceAll("<", "\\3c ").trim();
 }
 
 /** 转义纯文本及 HTML 属性值中的特殊字符。 */
@@ -92,24 +133,25 @@ function removeCommentNodes(root: Node): void {
 function cleanSubtree(root: ParentNode): void {
   removeCommentNodes(root as Node);
   for (const el of Array.from(root.querySelectorAll("*"))) {
-    const tag = el.tagName.toLowerCase();
-    // 同步剔除畸形标签名（防部分解析器把 `<</embed>` 解析为非法元素导致差异化解析风险）。
-    if (DROP_TAGS.has(tag) || !SAFE_TAG_NAME_RE.test(tag)) {
+    const rawTag = el.tagName;
+    const tag = rawTag.toLowerCase();
+    // 先对原始标签名与属性名做纯 ASCII 校验，防 `U+212A` (`K`) 等 Unicode 大小写折叠绕过及差异化解析风险。
+    if (!SAFE_TAG_NAME_RE.test(rawTag) || DROP_TAGS.has(tag)) {
       el.remove();
       continue;
     }
     for (const attr of Array.from(el.attributes)) {
-      const name = attr.name.toLowerCase();
-      // 同步剔除畸形属性名（防 `<a <iframe="">`、`<r <<embed="">` 等差异化解析与 mXSS 风险）。
-      if (!SAFE_ATTR_NAME_RE.test(name) || name.startsWith("on") || DROP_ATTRS.has(name)) {
-        el.removeAttribute(attr.name);
+      const rawName = attr.name;
+      const name = rawName.toLowerCase();
+      if (!SAFE_ATTR_NAME_RE.test(rawName) || name.startsWith("on") || DROP_ATTRS.has(name)) {
+        el.removeAttribute(rawName);
       } else if (name === "href" || name === "src") {
         const safe = sanitizeSafeUrl(attr.value, name === "href" ? "link" : "image");
         if (safe) {
           el.setAttribute(name, safe);
           if (name === "href") el.setAttribute("rel", "noopener noreferrer");
         } else {
-          el.removeAttribute(attr.name);
+          el.removeAttribute(rawName);
         }
       }
     }

@@ -126,9 +126,98 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
       expect(parsed.body.querySelector("script, iframe, object, embed")).toBeNull();
       for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
         for (const attr of Array.from(el.attributes)) {
-          expect(attr.name.toLowerCase()).toMatch(/^[a-z][a-z0-9_-]*$/);
+          expect(attr.name).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
         }
       }
     }
+  });
+
+  it("按原始属性名拦截 U+212A (K) 折叠绕过，并剥离 attributionsrc 与 <head><style> 外带 url(...)", () => {
+    const raw = [
+      "<!doctype html><html><head><style>",
+      ".page{color:#111;font-weight:600;}",
+      "@import url(https://evil.com/steal.css);",
+      ".leak1{background:url(https://evil.com/p1);}",
+      '.leak2{background-image:url("http://evil.com/p2");}',
+      ".leak3{list-style-image:url('//evil.com/p3');}",
+      ".leak4{background:url(/track?x=1);}",
+      ".leak5{background:u/*x*/rl(https://evil.com/p5);}",
+      ".leak6{background:url(data:image/svg+xml;base64,PHN2Zz4=);}",
+      '.safe-img{background:url("data:image/png;base64,iVBORw0KGgo=");}',
+      '.safe-font{src:url("data:font/woff2;base64,d09GMg==");}',
+      "</style></head><body>",
+      '<div class="page">正文</div>',
+      '<a href="https://example.com" attributionsrc="https://evil.com/attr">外链</a>',
+      '<img src="https://example.com/a.png" attributionsrc alt="ok">',
+      "</body></html>",
+    ].join("");
+
+    const doc = sanitizeHtmlDocument(raw);
+    expect(doc.stylesCss).toContain(".page{color:#111;font-weight:600;}");
+    expect(doc.stylesCss).toContain('.safe-img{background:url("data:image/png;base64,iVBORw0KGgo=");}');
+    expect(doc.stylesCss).toContain('.safe-font{src:url("data:font/woff2;base64,d09GMg==");}');
+    expect(doc.stylesCss).not.toContain("evil.com");
+    expect(doc.stylesCss).not.toContain("/track");
+    expect(doc.stylesCss).not.toContain("svg+xml");
+    expect(doc.stylesCss).not.toMatch(/@import/i);
+    expect(doc.bodyHtml).toContain('<div class="page">正文</div>');
+    expect(doc.bodyHtml).not.toMatch(/attributionsrc/i);
+
+    const parsed = new DOMParser().parseFromString(doc.bodyHtml, "text/html");
+    for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+      }
+    }
+
+    // happy-dom 的 HTML 解析器会切分含 U+212A 的属性名，因此直接验证 DOM 层保留原始 U+212A 属性名时的拦截语义
+    const origParseFromString = DOMParser.prototype.parseFromString;
+    const removedAttrs: string[] = [];
+    try {
+      DOMParser.prototype.parseFromString = function (html: string, type: DOMParserSupportedType): Document {
+        const parsedDoc = origParseFromString.call(this, html, type);
+        const div = parsedDoc.body.querySelector("div");
+        if (div) {
+          const fakeAttrs = [
+            { name: "\u212aey", value: "1" },
+            { name: "onclic\u212a", value: "alert(1)" },
+            { name: "data-ok", value: "yes" },
+          ];
+          Object.defineProperty(div, "attributes", {
+            configurable: true,
+            get: () => fakeAttrs,
+          });
+          div.removeAttribute = (name: string) => {
+            removedAttrs.push(name);
+          };
+        }
+        return parsedDoc;
+      };
+      sanitizeHtmlDocument('<!doctype html><html><body><div>正文</div></body></html>');
+    } finally {
+      DOMParser.prototype.parseFromString = origParseFromString;
+    }
+    expect(removedAttrs).toEqual(["\u212aey", "onclic\u212a"]);
+
+    // 同时验证 HTML 文本含 onclicK / Key 经 happy-dom 净化后不残留 U+212A 或可执行事件
+    const rawKelvin = sanitizeHtmlDocument(
+      '<!doctype html><html><body><div class="page" onclic\u212a="alert(1)" \u212aey="1">正文</div></body></html>'
+    );
+    expect(rawKelvin.bodyHtml).not.toContain("\u212a");
+    expect(rawKelvin.bodyHtml).not.toMatch(/\son[a-z]+\s*=/i);
+
+    // CSS 反斜杠转义混淆 \75 rl(...) 触发 fail-closed 清空
+    const escapedCss = sanitizeHtmlDocument(
+      '<!doctype html><html><head><style>.safe{color:#111;} .bad{background:\\75 rl(https://evil.com/x);}</style></head><body><p>ok</p></body></html>'
+    );
+    expect(escapedCss.stylesCss).toBe("");
+    expect(escapedCss.bodyHtml).toBe("<p>ok</p>");
+
+    // 未闭合的 url(...) 即使前缀形似合法 data:image 也不应原样放行
+    const withUnclosedDataUrl = sanitizeHtmlDocument(
+      '<!doctype html><html><head><style>.ok{color:#111;} .bad{background:url(data:image/png;base64,iVBORw0KGgo=}</style></head><body><p>ok</p></body></html>'
+    );
+    expect(withUnclosedDataUrl.stylesCss).toContain(".ok{color:#111;}");
+    expect(withUnclosedDataUrl.stylesCss).not.toContain("url(");
   });
 });

@@ -318,11 +318,24 @@ const selectedEvalDiagnostics = computed(() => {
   return raw ? parseEvalReportDiagnostics(raw) : null;
 });
 
-const selectedTokenBreakdown = computed(() =>
-  parseEvolveTokenBreakdown(
-    selectedLinkedRun.value ?? selectedInspection.value?.evalReport ?? selectedCheckpoint.value?.evalSummary ?? null
-  )
-);
+/** 汇总演进任务、在线预览 `evalReport` 与 `evalSummary` 的 Token 细项（缺失项逐级回落，严格保留真实 `0` 与 `null`）。 */
+const selectedTokenBreakdown = computed(() => {
+  const runTokens = selectedLinkedRun.value ? parseEvolveTokenBreakdown(selectedLinkedRun.value) : null;
+  const evalTokens = selectedInspection.value?.evalReport
+    ? parseEvolveTokenBreakdown(selectedInspection.value.evalReport)
+    : null;
+  const summaryTokens = selectedCheckpoint.value?.evalSummary
+    ? parseEvolveTokenBreakdown(selectedCheckpoint.value.evalSummary)
+    : null;
+  return {
+    promptTokens: runTokens?.promptTokens ?? evalTokens?.promptTokens ?? summaryTokens?.promptTokens ?? null,
+    completionTokens:
+      runTokens?.completionTokens ?? evalTokens?.completionTokens ?? summaryTokens?.completionTokens ?? null,
+    cachedTokens: runTokens?.cachedTokens ?? evalTokens?.cachedTokens ?? summaryTokens?.cachedTokens ?? null,
+    reasoningTokens:
+      runTokens?.reasoningTokens ?? evalTokens?.reasoningTokens ?? summaryTokens?.reasoningTokens ?? null,
+  };
+});
 
 const selectedReplayStats = computed(() => {
   const report = selectedInspection.value?.evalReport;
@@ -330,6 +343,17 @@ const selectedReplayStats = computed(() => {
   const rawReplay =
     report?.replayStats ?? report?.replay_stats ?? summary?.replayStats ?? summary?.replay_stats ?? null;
   return parseEvolveReplayStats(rawReplay);
+});
+
+/** 计算回放总调用数：优先取 `totalCalls`，缺失时仅在 `hits` 与 `misses` 均为有效数值时求和，否则返回 `null` 防伪造 `0`。 */
+const selectedReplayTotalCalls = computed<number | null>(() => {
+  const stats = selectedReplayStats.value;
+  if (!stats) return null;
+  if (stats.totalCalls !== null) return stats.totalCalls;
+  if (stats.hits !== null && stats.misses !== null) {
+    return stats.hits + stats.misses;
+  }
+  return null;
 });
 
 const selectedThreeSetRows = computed(() => flattenThreeSetDiagnostics(selectedEvalDiagnostics.value));
@@ -815,7 +839,7 @@ async function handleDownloadArchive(): Promise<void> {
                 <span>reasoningTokens: <code>{{ formatTokenCount(selectedTokenBreakdown.reasoningTokens) }}</code></span>
               </div>
               <div v-if="selectedReplayStats" class="diagnostics-kv" data-testid="sdk-replay-stats">
-                <span>回放命中: <code>{{ formatTokenCount(selectedReplayStats.hits) }}/{{ formatTokenCount(selectedReplayStats.totalCalls ?? ((selectedReplayStats.hits ?? 0) + (selectedReplayStats.misses ?? 0))) }}</code></span>
+                <span>回放命中: <code>{{ formatTokenCount(selectedReplayStats.hits) }}/{{ formatTokenCount(selectedReplayTotalCalls) }}</code></span>
                 <span>hitRate: <code>{{ formatRateLabel(selectedReplayStats.hitRate) }}</code></span>
                 <span>offlineOnly: <code>{{ String(selectedReplayStats.offlineOnly ?? "unknown") }}</code></span>
                 <span v-if="selectedReplayStats.fixtureSha256">fixtureSha: <code>{{ formatShortSha(selectedReplayStats.fixtureSha256, 8) }}</code></span>

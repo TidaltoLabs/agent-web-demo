@@ -144,7 +144,7 @@ const randomAttrArb = fc.oneof(
     .tuple(fc.constantFrom("href", "HREF", "src", "SRC"), mixedUrlArb)
     .map(([name, val]) => `${name}="${val.replaceAll('"', "&quot;")}"`),
   fc
-    .tuple(fc.constantFrom("style", "srcdoc", "formaction", "xlink:href", "ping", "background"), mixedUrlArb)
+    .tuple(fc.constantFrom("style", "srcdoc", "formaction", "xlink:href", "ping", "background", "attributionsrc"), mixedUrlArb)
     .map(([name, val]) => `${name}="${val.replaceAll('"', "&quot;")}"`),
   fc
     .tuple(fc.constantFrom("class", "id", "title", "alt"), fc.string({ maxLength: 16 }))
@@ -199,7 +199,8 @@ describe("htmlSanitizer fast-check 属性模糊测试", () => {
         expect(parsed.body.querySelector("script, iframe, object, embed")).toBeNull();
         for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
           for (const attr of Array.from(el.attributes)) {
-            expect(attr.name.toLowerCase()).toMatch(/^[a-z][a-z0-9_-]*$/);
+            expect(attr.name).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
+            expect(attr.name.toLowerCase()).not.toBe("attributionsrc");
           }
         }
       }),
@@ -214,6 +215,7 @@ describe("htmlSanitizer fast-check 属性模糊测试", () => {
         const parsed = new DOMParser().parseFromString(bodyHtml, "text/html");
         for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
           for (const attr of Array.from(el.attributes)) {
+            expect(attr.name).toMatch(/^[A-Za-z][A-Za-z0-9_-]*$/);
             expect(attr.name.toLowerCase()).not.toMatch(/^on[a-z]+$/);
           }
         }

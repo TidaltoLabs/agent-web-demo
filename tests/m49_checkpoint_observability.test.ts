@@ -1,11 +1,12 @@
-import type {
-  CanaryRoutingRule,
-  CheckpointDetailResponse,
-  CheckpointInspectionResponse,
-  CheckpointRecord,
-  CheckpointReviewRequest,
-  CheckpointReviewResponse,
-  CheckpointStatus,
+import {
+  AgentClientError,
+  type CanaryRoutingRule,
+  type CheckpointDetailResponse,
+  type CheckpointInspectionResponse,
+  type CheckpointRecord,
+  type CheckpointReviewRequest,
+  type CheckpointReviewResponse,
+  type CheckpointStatus,
 } from "@tidaltolabs/agent-client";
 import {
   DEFAULT_OVERFIT_GAP_THRESHOLD,
@@ -25,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentWorkbench from "../src/components/AgentWorkbench.vue";
 import CheckpointObservabilityView from "../src/components/CheckpointObservabilityView.vue";
 import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
-import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
+import { CHECKPOINT_INSPECTION_RESPONSES, INITIAL_CHECKPOINT_RECORDS, INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
 import { createMockCheckpointAdminClient } from "../src/mock/mockCheckpointTransport.js";
 import { buildSegmentedSvgPaths, formatScoreLabel } from "../src/types/checkpoint.js";
 
@@ -465,5 +466,110 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     const rows = flattenThreeSetDiagnostics(evalDiag);
     expect(rows.some((row) => row.kind === "failure_breakdown" && row.code === "overfit_literal")).toBe(true);
     expect(rows.some((row) => row.kind === "sample_note" && row.caseId === "holdout-017")).toBe(true);
+  });
+
+  it("P1-6 回归：replayStats 全 null 或部分缺失时不伪造 0，仅在 hits/misses 均有效时求和", async () => {
+    const baseCkpt = INITIAL_CHECKPOINT_RECORDS.find((item) => item.checkpointId === "ckpt-2026-12-004")!;
+    const makeRecord = (id: string, replayStats: Record<string, unknown>): CheckpointRecord => ({
+      ...baseCkpt,
+      checkpointId: id,
+      evolveRunId: null,
+      evalSummary: {
+        diagScore: 0.9,
+        regressionScore: 0.85,
+        holdoutScore: 0.8,
+        gatePassed: true,
+        replayStats,
+      },
+    });
+    const mutableInspections = CHECKPOINT_INSPECTION_RESPONSES as Record<string, CheckpointInspectionResponse>;
+    const tempIds = ["ckpt-replay-null", "ckpt-replay-partial", "ckpt-replay-zero"];
+    const syntheticInspections: Record<string, CheckpointInspectionResponse> = {
+      "ckpt-replay-null": {
+        checkpointId: "ckpt-replay-null",
+        runtimeKey: baseCkpt.runtimeKey,
+        evalReport: { replayStats: { hits: null, misses: null, totalCalls: null } },
+      },
+      "ckpt-replay-partial": {
+        checkpointId: "ckpt-replay-partial",
+        runtimeKey: baseCkpt.runtimeKey,
+        evalReport: { replayStats: { hits: 5, misses: null, totalCalls: null } },
+      },
+      "ckpt-replay-zero": {
+        checkpointId: "ckpt-replay-zero",
+        runtimeKey: baseCkpt.runtimeKey,
+        evalReport: { replayStats: { hits: 0, misses: 0, totalCalls: null } },
+      },
+    };
+    try {
+      Object.assign(mutableInspections, syntheticInspections);
+      const wrapper = mount(CheckpointObservabilityView, {
+        props: {
+          initialCheckpoints: [
+            makeRecord("ckpt-replay-null", { hits: null, misses: null, totalCalls: null }),
+            makeRecord("ckpt-replay-partial", { hits: 5, misses: null, totalCalls: null }),
+            makeRecord("ckpt-replay-zero", { hits: 0, misses: 0, totalCalls: null }),
+          ],
+        },
+      });
+
+      await wrapper.get('[data-testid="lineage-item-ckpt-replay-null"]').trigger("click");
+      expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("回放命中: 未记录/未记录");
+      expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).not.toContain("未记录/0");
+
+      await wrapper.get('[data-testid="lineage-item-ckpt-replay-partial"]').trigger("click");
+      expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("回放命中: 5/未记录");
+
+      await wrapper.get('[data-testid="lineage-item-ckpt-replay-zero"]').trigger("click");
+      expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("回放命中: 0/0");
+    } finally {
+      for (const id of tempIds) {
+        delete mutableInspections[id];
+      }
+    }
+  });
+
+  it("P2-7 回归：selectedLinkedRun 缺 reasoningTokens 时回落 evalReport 细项，且 mock 非 2xx 抛出带 status 的 AgentClientError", async () => {
+    const baseCkpt = INITIAL_CHECKPOINT_RECORDS.find((item) => item.checkpointId === "ckpt-2026-12-004")!;
+    const baseRun = INITIAL_EVOLVE_RUNS.find((item) => item.evolveRunId === "evolve_run_005")!;
+    const tempId = "ckpt-reasoning-fallback";
+    const mutableInspections = CHECKPOINT_INSPECTION_RESPONSES as Record<string, CheckpointInspectionResponse>;
+    try {
+      mutableInspections[tempId] = {
+        checkpointId: tempId,
+        runtimeKey: baseCkpt.runtimeKey,
+        evalReport: {
+          tokenBreakdown: {
+            reasoningTokens: 789,
+          },
+        },
+      };
+      const wrapper = mount(CheckpointObservabilityView, {
+        props: {
+          initialCheckpoints: [{ ...baseCkpt, checkpointId: tempId, evolveRunId: baseRun.evolveRunId }],
+          initialRuns: [{ ...baseRun, reasoningTokens: null }],
+        },
+      });
+      await wrapper.get(`[data-testid="lineage-item-${tempId}"]`).trigger("click");
+      const tokenText = wrapper.get('[data-testid="sdk-token-breakdown"]').text();
+      expect(tokenText).toContain("promptTokens: 32,400");
+      expect(tokenText).toContain("reasoningTokens: 789");
+    } finally {
+      delete mutableInspections[tempId];
+    }
+
+    const client = createMockCheckpointAdminClient();
+    let caught: unknown = null;
+    try {
+      await client.getCheckpointInspection("missing-id");
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(AgentClientError);
+    const structuredErr = caught as AgentClientError;
+    expect(structuredErr.status).toBe(404);
+    expect(structuredErr.code).toBe("INSPECTION_NOT_FOUND");
+    expect(structuredErr.retryable).toBe(false);
+    expect(structuredErr.message).toContain("Mock HTTP 404");
   });
 });

@@ -7,6 +7,7 @@
  * 文件名解析以及 `bytes() -> Blob` 转换）。
  */
 import {
+  AgentClientError,
   CheckpointAdminClient,
   type CheckpointInspectionResponse,
   type CheckpointRecord,
@@ -62,6 +63,33 @@ export interface MockCheckpointAdminSeed {
   readonly details?: Readonly<Record<string, CheckpointInspectionDetail>>;
   readonly reviewerId?: string;
   readonly reviewerName?: string;
+}
+
+/** 将离线模拟的非 2xx 响应转换为携带 `status`/`code`/`retryable` 的结构化 `AgentClientError`。 */
+function createMockHttpError(status: number, rawBody: string): AgentClientError {
+  let code = `HTTP_${status}`;
+  let detail = rawBody;
+  if (rawBody) {
+    try {
+      const parsed = JSON.parse(rawBody) as unknown;
+      if (parsed && typeof parsed === "object") {
+        const record = parsed as Record<string, unknown>;
+        if (typeof record.code === "string" && record.code.trim()) {
+          code = record.code.trim();
+        }
+        if (typeof record.message === "string" && record.message.trim()) {
+          detail = record.message.trim();
+        }
+      }
+    } catch {
+      // 非 JSON 错误体保留原始文本。
+    }
+  }
+  const message = detail ? `Mock HTTP ${status}: ${detail}` : `Mock HTTP ${status}`;
+  return new AgentClientError(code, message, {
+    status,
+    retryable: status === 429 || status >= 500,
+  });
 }
 
 /** 构造带独立内存状态的离线 `CheckpointAdminClient`（零网络依赖、零 WHATWG `Response` 依赖）。 */
@@ -235,7 +263,7 @@ export function createMockCheckpointAdminClient(
       const resp = await dispatch(path, init);
       const text = await resp.text!();
       if (resp.status < 200 || resp.status >= 300) {
-        throw new Error(`Mock HTTP ${resp.status}: ${text}`);
+        throw createMockHttpError(resp.status, text);
       }
       return JSON.parse(text) as T;
     },
