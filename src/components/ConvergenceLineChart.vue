@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import type { CheckpointSeriesState } from "../types/checkpoint.js";
 import {
+  type CheckpointSeriesState,
   DEFAULT_OVERFIT_GAP_THRESHOLD,
   buildConvergenceSeriesLines,
-  buildSegmentedSvgPaths,
   detectOverfitWarnings,
-  formatScoreLabel,
-} from "../types/checkpoint.js";
+} from "@tidaltolabs/agent-state";
+import { buildSegmentedSvgPaths, formatScoreLabel } from "../types/checkpoint.js";
 import { computed, ref } from "vue";
 
 const props = withDefaults(

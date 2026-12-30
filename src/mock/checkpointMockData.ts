@@ -1,11 +1,10 @@
 import type {
-  CheckpointInspectionDetail,
   CheckpointInspectionResponse,
   CheckpointRecord,
   EvolveRunRecord,
-  ExperienceBankEntry,
   RuntimeRoutingPolicy,
-} from "../types/checkpoint.js";
+} from "@tidaltolabs/agent-client";
+import type { CheckpointInspectionDetail, ExperienceBankEntry } from "../types/checkpoint.js";
 
 /** 演示用运行时与业务世代标识。 */
 export const DEMO_RUNTIME_KEY = "sales_analyst_rt";
@@ -268,7 +267,12 @@ export const INITIAL_EVOLVE_RUNS: readonly EvolveRunRecord[] = [
     avgSteps: 4.9,
     promptChars: 4120,
     tokensUsed: 46900,
+    promptTokens: 32400,
+    completionTokens: 10200,
+    cachedTokens: 4300,
+    reasoningTokens: null,
     costUsd: 0.69,
+    overfitSuspected: true,
     startedAt: "2026-12-29T07:15:00Z",
     finishedAt: "2026-12-29T07:55:00Z",
   },
@@ -483,6 +487,44 @@ export const CHECKPOINT_INSPECTION_RESPONSES: Readonly<Record<string, Checkpoint
       gatePassed: false,
       overfitSuspected: true,
       promptCharsDelta: 1030,
+      replayStats: {
+        hits: 38,
+        misses: 2,
+        hitRate: 0.95,
+        offlineOnly: true,
+        onMiss: "fail_closed",
+        fixtureEntries: 40,
+        fixtureSha256: "99aa11bb22cc33dd44ee55ff6677889900aabbccddeeff112233445566778899",
+      },
+      diag: {
+        name: "diag",
+        passRate: 0.96,
+        sampleSize: 25,
+        passedCount: 24,
+        failureBreakdown: { sql_timeout: 1 },
+      },
+      regression: {
+        name: "regression",
+        passRate: 0.84,
+        sampleSize: 50,
+        passedCount: 42,
+        failureBreakdown: { column_mismatch: 5, guardrail_blocked: 3 },
+      },
+      holdout: {
+        name: "holdout",
+        passRate: 0.72,
+        sampleSize: 25,
+        passedCount: 18,
+        failureBreakdown: { overfit_literal: 6, missing_partition: 1 },
+        sampleNotes: [
+          {
+            caseId: "holdout-017",
+            passed: false,
+            stage: "eval_gating",
+            reason: "硬编码 Q4 产品线字段无法泛化到 Q1 留出样本",
+          },
+        ],
+      },
     },
     evidenceMarkdown:
       "### 诊断结论\n- 诊断集飙升至 `0.960`，但留出集骤降至 `0.720`（差值 `+0.240`），疑似字面过拟合。\n- 注入了 12 条诊断集字面示例，未通过三集合门禁。",

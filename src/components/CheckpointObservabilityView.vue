@@ -1,4 +1,26 @@
 <script setup lang="ts">
+import type {
+  CheckpointAdminClient,
+  CheckpointInspectionResponse,
+  CheckpointRecord,
+  CheckpointReviewDecision,
+  CheckpointReviewRequest,
+  CheckpointReviewResponse,
+  CheckpointStatus,
+  EvolveRunRecord,
+  RuntimeRoutingPolicy,
+} from "@tidaltolabs/agent-client";
+import {
+  DEFAULT_OVERFIT_GAP_THRESHOLD,
+  detectOverfitWarnings,
+  flattenThreeSetDiagnostics,
+  formatShortSha,
+  normalizeCheckpointSeriesState,
+  parseEvalReportDiagnostics,
+  parseEvolveReplayStats,
+  parseEvolveRunDiagnostics,
+  parseEvolveTokenBreakdown,
+} from "@tidaltolabs/agent-state";
 import {
   CHECKPOINT_INSPECTION_DETAILS,
   CHECKPOINT_INSPECTION_RESPONSES,
@@ -9,25 +31,12 @@ import {
   INITIAL_EXPERIENCE_BANK,
   INITIAL_ROUTING_POLICY,
 } from "../mock/checkpointMockData.js";
-import type {
-  ActiveCheckpointTargetSummary,
-  CheckpointInspectionResponse,
-  CheckpointRecord,
-  CheckpointReviewDecision,
-  CheckpointReviewRequest,
-  CheckpointReviewResponse,
-  CheckpointStatus,
-  EvolveRunRecord,
-  ExperienceBankEntry,
-  RuntimeRoutingPolicy,
-  SuperAdminTargetSlot,
-} from "../types/checkpoint.js";
+import { createMockCheckpointAdminClient } from "../mock/mockCheckpointTransport.js";
 import {
-  DEFAULT_OVERFIT_GAP_THRESHOLD,
-  buildCheckpointArchiveBlob,
+  type ActiveCheckpointTargetSummary,
+  type ExperienceBankEntry,
+  type SuperAdminTargetSlot,
   formatScoreLabel,
-  formatShortSha,
-  normalizeCheckpointSeriesState,
 } from "../types/checkpoint.js";
 import { triggerBlobDownload } from "../utils/blobDownload.js";
 import { computed, ref, watch } from "vue";
@@ -40,6 +49,8 @@ const props = withDefaults(
     initialCheckpoints?: readonly CheckpointRecord[];
     initialRuns?: readonly EvolveRunRecord[];
     initialRoutingPolicy?: RuntimeRoutingPolicy;
+    /** 可选外部注入的 `CheckpointAdminClient`；默认构造基于非 WHATWG 传输适配器的离线演示客户端。 */
+    adminClient?: CheckpointAdminClient;
   }>(),
   {
     selectedTarget: "active",
@@ -117,7 +128,18 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: CheckpointStatus | "all"; la
 const DEMO_REVIEWER_ID = "super.admin";
 const DEMO_REVIEWER_NAME = "超级管理员";
 
-/** 按 `evolveRunId` 建立演进记录索引，用于视图侧反查 `triggerSource` 与 `tenantScope`。 */
+/** 复用 `@tidaltolabs/agent-client` `CheckpointAdminClient`（默认注入离线非 WHATWG 自定义响应适配器）。 */
+const adminClient =
+  props.adminClient ??
+  createMockCheckpointAdminClient({
+    checkpoints: props.initialCheckpoints,
+    runs: props.initialRuns,
+    routingPolicy: props.initialRoutingPolicy,
+    reviewerId: DEMO_REVIEWER_ID,
+    reviewerName: DEMO_REVIEWER_NAME,
+  });
+
+/** 按 `evolveRunId` 建立演进记录索引，用于视图侧反查 `triggerSource`、`tenantScope` 与诊断视图。 */
 const evolveRunById = computed<ReadonlyMap<string, EvolveRunRecord>>(() => {
   const map = new Map<string, EvolveRunRecord>();
   for (const run of evolveRuns.value) {
@@ -126,7 +148,16 @@ const evolveRunById = computed<ReadonlyMap<string, EvolveRunRecord>>(() => {
   return map;
 });
 
-/** 从原始演进记录反查触发源，避免在 `CheckpointConvergencePoint` 中冗余携带该字段。 */
+/** 复用 `@tidaltolabs/agent-state` `parseEvolveRunDiagnostics` 预构建各任务诊断视图索引。 */
+const runDiagnosticsById = computed(() => {
+  const map = new Map<string, ReturnType<typeof parseEvolveRunDiagnostics>>();
+  for (const run of evolveRuns.value) {
+    map.set(run.evolveRunId, parseEvolveRunDiagnostics(run));
+  }
+  return map;
+});
+
+/** 从原始演进记录反查触发源。 */
 function getRunTriggerSource(evolveRunId: string): string {
   return evolveRunById.value.get(evolveRunId)?.triggerSource ?? "unknown";
 }
@@ -139,22 +170,6 @@ function getRunTenantScope(evolveRunId: string): string {
 /** 判断指定 Checkpoint 是否显式未通过三集合门禁（`gatePassed === false`）。 */
 function isGateFailed(record: CheckpointRecord | null | undefined): boolean {
   return record?.evalSummary?.gatePassed === false;
-}
-
-/** 判断指定 Checkpoint 是否存在过拟合嫌疑（显式标记或诊断集高出留出集达阈值）。 */
-function isOverfitSuspected(record: CheckpointRecord | null | undefined): boolean {
-  const summary = record?.evalSummary;
-  if (!summary) return false;
-  if (summary.overfitSuspected === true) return true;
-  if (
-    typeof summary.diagScore === "number" &&
-    typeof summary.holdoutScore === "number" &&
-    Number.isFinite(summary.diagScore) &&
-    Number.isFinite(summary.holdoutScore)
-  ) {
-    return summary.diagScore - summary.holdoutScore >= DEFAULT_OVERFIT_GAP_THRESHOLD;
-  }
-  return false;
 }
 
 const filteredCheckpoints = computed<CheckpointRecord[]>(() => {
@@ -170,6 +185,32 @@ const seriesState = computed(() =>
     appVersion: DEMO_APP_VERSION,
   })
 );
+
+/** 复用 `@tidaltolabs/agent-state` `detectOverfitWarnings` 提取逐点过拟合风险告警。 */
+const overfitWarningRunIds = computed<ReadonlySet<string>>(
+  () => new Set(detectOverfitWarnings(seriesState.value, DEFAULT_OVERFIT_GAP_THRESHOLD).map((w) => w.evolveRunId))
+);
+
+/** 判断指定 Checkpoint 是否存在过拟合嫌疑（综合显式标记、SDK 诊断视图与逐点阈值检测）。 */
+function isOverfitSuspected(record: CheckpointRecord | null | undefined): boolean {
+  if (!record) return false;
+  const summary = record.evalSummary;
+  if (summary?.overfitSuspected === true) return true;
+  if (record.evolveRunId) {
+    if (overfitWarningRunIds.value.has(record.evolveRunId)) return true;
+    if (runDiagnosticsById.value.get(record.evolveRunId)?.overfitSuspected === true) return true;
+  }
+  if (
+    summary &&
+    typeof summary.diagScore === "number" &&
+    typeof summary.holdoutScore === "number" &&
+    Number.isFinite(summary.diagScore) &&
+    Number.isFinite(summary.holdoutScore)
+  ) {
+    return summary.diagScore - summary.holdoutScore >= DEFAULT_OVERFIT_GAP_THRESHOLD;
+  }
+  return false;
+}
 
 const activeCheckpoint = computed<CheckpointRecord | null>(() =>
   checkpoints.value.find((c) => c.checkpointId === routingPolicy.value.activeCheckpointId) ?? null
@@ -262,6 +303,47 @@ const selectedEvalReportJson = computed<string>(() =>
   selectedInspection.value?.evalReport ? JSON.stringify(selectedInspection.value.evalReport, null, 2) : "null"
 );
 
+const selectedLinkedRun = computed<EvolveRunRecord | null>(() => {
+  const runId = selectedCheckpoint.value?.evolveRunId;
+  return runId ? (evolveRunById.value.get(runId) ?? null) : null;
+});
+
+/** 复用 `@tidaltolabs/agent-state` 全部 5 个演进诊断纯函数解析器。 */
+const selectedRunDiagnostics = computed(() =>
+  selectedLinkedRun.value ? (runDiagnosticsById.value.get(selectedLinkedRun.value.evolveRunId) ?? null) : null
+);
+
+const selectedEvalDiagnostics = computed(() => {
+  const raw = selectedInspection.value?.evalReport ?? selectedCheckpoint.value?.evalSummary ?? null;
+  return raw ? parseEvalReportDiagnostics(raw) : null;
+});
+
+const selectedTokenBreakdown = computed(() =>
+  parseEvolveTokenBreakdown(
+    selectedLinkedRun.value ?? selectedInspection.value?.evalReport ?? selectedCheckpoint.value?.evalSummary ?? null
+  )
+);
+
+const selectedReplayStats = computed(() => {
+  const report = selectedInspection.value?.evalReport;
+  const summary = selectedCheckpoint.value?.evalSummary;
+  const rawReplay =
+    report?.replayStats ?? report?.replay_stats ?? summary?.replayStats ?? summary?.replay_stats ?? null;
+  return parseEvolveReplayStats(rawReplay);
+});
+
+const selectedThreeSetRows = computed(() => flattenThreeSetDiagnostics(selectedEvalDiagnostics.value));
+
+/** 格式化可选 Token 计数（严格区分 `null` 未记录与真实 `0`）。 */
+function formatTokenCount(val: number | null): string {
+  return val === null ? "未记录" : val.toLocaleString("en-US");
+}
+
+/** 格式化可选百分比（严格区分 `null` 未记录与真实 `0%`）。 */
+function formatRateLabel(val: number | null): string {
+  return val === null ? "未记录" : `${(val * 100).toFixed(1)}%`;
+}
+
 const ungradedHoldoutCount = computed(
   () => seriesState.value.points.length - seriesState.value.summary.holdoutScore.count
 );
@@ -318,12 +400,12 @@ function originLabel(origin: CheckpointRecord["origin"]): string {
 }
 
 /**
- * 提交 Approve / Reject 人工裁决表单：
+ * 通过 `CheckpointAdminClient.reviewCheckpoint` 提交 Approve / Reject 人工裁决：
  * - 当选择 `reject` 时，强制要求填写非空驳回理由；
  * - 当 `evalSummary.gatePassed === false` 且选择 `approve` 时，强制勾选风险确认并传递 `forceOverride: true` 与非空 `reason`；
- * - 构造对齐 `v1.3.2` 的 `CheckpointReviewRequest`（含 `targetStatus` / `forceOverride` / `reviewedByName`）并回显响应元数据。
+ * - 由 SDK 客户端与传输层执行校验、序列化与响应解包后同步刷新视图状态。
  */
-function handleSubmitReview(): void {
+async function handleSubmitReview(): Promise<void> {
   const target = selectedCheckpoint.value;
   if (!target) return;
 
@@ -342,14 +424,13 @@ function handleSubmitReview(): void {
   }
 
   reviewError.value = null;
-  const nowIso = new Date().toISOString();
-  const nextNote =
+  const fallbackNote =
     trimmedReason ||
     `人工审批通过（${target.checkpointId}），目标状态：${approveTargetStatus.value}。`;
 
   const requestPayload: CheckpointReviewRequest = {
     decision: reviewDecision.value,
-    reason: nextNote,
+    reason: fallbackNote,
     runtimeKey: target.runtimeKey,
     tenantScope: target.tenantScope ?? routingPolicy.value.tenantScope,
     ...(reviewDecision.value === "approve" ? { targetStatus: approveTargetStatus.value } : {}),
@@ -357,13 +438,21 @@ function handleSubmitReview(): void {
     reviewedBy: DEMO_REVIEWER_ID,
     reviewedByName: DEMO_REVIEWER_NAME,
   };
-  lastReviewRequest.value = requestPayload;
 
-  let nextStatus: CheckpointRecord["status"] = target.status;
-  if (reviewDecision.value === "reject") {
-    nextStatus = "rejected";
-  } else {
-    nextStatus = approveTargetStatus.value;
+  let responsePayload: CheckpointReviewResponse;
+  try {
+    responsePayload = await adminClient.reviewCheckpoint(target.checkpointId, requestPayload);
+  } catch (err) {
+    reviewError.value = `提交审阅失败：${err instanceof Error ? err.message : String(err)}`;
+    return;
+  }
+
+  lastReviewRequest.value = requestPayload;
+  lastReviewResponse.value = responsePayload;
+
+  const nextStatus = responsePayload.status;
+  const nowIso = responsePayload.reviewedAt ?? new Date().toISOString();
+  if (reviewDecision.value === "approve") {
     if (nextStatus === "canary") {
       routingPolicy.value = {
         ...routingPolicy.value,
@@ -374,7 +463,7 @@ function handleSubmitReview(): void {
             allowRoles: ["super_admin"],
           },
         ],
-        updatedBy: DEMO_REVIEWER_ID,
+        updatedBy: responsePayload.reviewedBy ?? DEMO_REVIEWER_ID,
         updatedAt: nowIso,
       };
     } else if (nextStatus === "active") {
@@ -389,25 +478,13 @@ function handleSubmitReview(): void {
         ...routingPolicy.value,
         activeCheckpointId: target.checkpointId,
         canaryRules: [],
-        updatedBy: DEMO_REVIEWER_ID,
+        updatedBy: responsePayload.reviewedBy ?? DEMO_REVIEWER_ID,
         updatedAt: nowIso,
       };
       localTarget.value = "active";
       emit("update:selectedTarget", "active");
     }
   }
-
-  const responsePayload: CheckpointReviewResponse = {
-    checkpointId: target.checkpointId,
-    status: nextStatus,
-    decision: reviewDecision.value,
-    archiveSha256: target.archiveSha256 ?? null,
-    reviewNote: nextNote,
-    reviewedBy: DEMO_REVIEWER_ID,
-    reviewedByName: DEMO_REVIEWER_NAME,
-    reviewedAt: nowIso,
-  };
-  lastReviewResponse.value = responsePayload;
 
   checkpoints.value = checkpoints.value.map((item) =>
     item.checkpointId === target.checkpointId
@@ -427,9 +504,9 @@ function handleSubmitReview(): void {
     id: `exp_${Date.now()}`,
     checkpointId: target.checkpointId,
     decision: reviewDecision.value,
-    note: nextNote,
+    note: responsePayload.reviewNote ?? fallbackNote,
     recordedAt: nowIso,
-    recordedBy: DEMO_REVIEWER_NAME,
+    recordedBy: responsePayload.reviewedByName ?? DEMO_REVIEWER_NAME,
   };
   experienceBank.value = [entry, ...experienceBank.value];
   const overrideTag = requestPayload.forceOverride ? " · forceOverride=true" : "";
@@ -442,7 +519,7 @@ function handleSubmitReview(): void {
   approveTargetStatus.value = defaultTargetStatusFor({ ...target, status: nextStatus });
 }
 
-/** 一键打包并触发浏览器真 Blob 下载（对齐 `CheckpointArchiveDownloadResult` 元数据展示）。 */
+/** 通过 `CheckpointAdminClient.downloadCheckpointArchiveWithMeta` 下载 `.tar.gz` 归档包并解析响应头元数据。 */
 async function handleDownloadArchive(): Promise<void> {
   const target = selectedCheckpoint.value;
   if (!target || archiveDownloading.value) return;
@@ -452,14 +529,18 @@ async function handleDownloadArchive(): Promise<void> {
   archiveStatus.value = null;
   archiveMeta.value = null;
   try {
-    const { blob, filename, sha256, compressed } = await buildCheckpointArchiveBlob(
-      target,
-      CHECKPOINT_INSPECTION_DETAILS[target.checkpointId]
+    const { blob, filename, sha256 } = await adminClient.downloadCheckpointArchiveWithMeta(
+      target.checkpointId,
+      {
+        runtimeKey: target.runtimeKey,
+        tenantScope: target.tenantScope ?? routingPolicy.value.tenantScope,
+      }
     );
-    triggerBlobDownload(blob, filename);
-    const modeLabel = compressed ? "gzip 压缩" : "ustar tar 回退";
-    archiveMeta.value = { filename, sha256 };
-    archiveStatus.value = `已触发下载：${filename}（${blob.size} B · ${modeLabel}）`;
+    const resolvedFilename =
+      filename ?? `${target.checkpointId}-${formatShortSha(target.contentSha256, 8)}.tar.gz`;
+    triggerBlobDownload(blob, resolvedFilename);
+    archiveMeta.value = { filename: resolvedFilename, sha256 };
+    archiveStatus.value = `已触发下载：${resolvedFilename}（${blob.size} B · CheckpointAdminClient）`;
   } catch (err) {
     archiveError.value = `生成归档包失败：${err instanceof Error ? err.message : String(err)}`;
   } finally {
@@ -725,6 +806,37 @@ async function handleDownloadArchive(): Promise<void> {
                 <pre class="inspection-pre" data-testid="inspection-eval-report">{{ selectedEvalReportJson }}</pre>
               </div>
             </div>
+            <div v-if="selectedRunDiagnostics || selectedEvalDiagnostics" class="sdk-diagnostics-box" data-testid="sdk-diagnostics-panel">
+              <div class="inspection-label">演进诊断摘要（@tidaltolabs/agent-state 解析器）</div>
+              <div class="diagnostics-kv" data-testid="sdk-token-breakdown">
+                <span>promptTokens: <code>{{ formatTokenCount(selectedTokenBreakdown.promptTokens) }}</code></span>
+                <span>completionTokens: <code>{{ formatTokenCount(selectedTokenBreakdown.completionTokens) }}</code></span>
+                <span>cachedTokens: <code>{{ formatTokenCount(selectedTokenBreakdown.cachedTokens) }}</code></span>
+                <span>reasoningTokens: <code>{{ formatTokenCount(selectedTokenBreakdown.reasoningTokens) }}</code></span>
+              </div>
+              <div v-if="selectedReplayStats" class="diagnostics-kv" data-testid="sdk-replay-stats">
+                <span>回放命中: <code>{{ formatTokenCount(selectedReplayStats.hits) }}/{{ formatTokenCount(selectedReplayStats.totalCalls ?? ((selectedReplayStats.hits ?? 0) + (selectedReplayStats.misses ?? 0))) }}</code></span>
+                <span>hitRate: <code>{{ formatRateLabel(selectedReplayStats.hitRate) }}</code></span>
+                <span>offlineOnly: <code>{{ String(selectedReplayStats.offlineOnly ?? "unknown") }}</code></span>
+                <span v-if="selectedReplayStats.fixtureSha256">fixtureSha: <code>{{ formatShortSha(selectedReplayStats.fixtureSha256, 8) }}</code></span>
+              </div>
+              <div v-if="selectedRunDiagnostics && selectedRunDiagnostics.failures.length > 0" class="diagnostics-kv">
+                <span>聚合失败码: <code>{{ selectedRunDiagnostics.failures.map((f) => `${f.code}×${f.count}`).join(", ") }}</code></span>
+              </div>
+              <ul v-if="selectedThreeSetRows.length > 0" class="diag-row-list" data-testid="sdk-three-set-rows">
+                <li v-for="(row, idx) in selectedThreeSetRows" :key="`${row.kind}-${row.setName}-${idx}`" class="diag-row-item">
+                  <span class="mono">[{{ row.setName }}]</span>
+                  <template v-if="row.kind === 'failure_breakdown'">
+                    <code>{{ row.code }}</code> × {{ row.count }}
+                  </template>
+                  <template v-else>
+                    <code>{{ row.caseId ?? "unknown" }}</code>
+                    <span>({{ row.passed === false ? "未通过" : row.passed === true ? "通过" : "未评分" }})</span>
+                    <span v-if="row.reason">{{ row.reason }}</span>
+                  </template>
+                </li>
+              </ul>
+            </div>
             <div v-if="selectedInspection.evidenceMarkdown" class="inspection-section">
               <div class="inspection-label">evidenceMarkdown</div>
               <pre class="inspection-pre" data-testid="inspection-evidence-md">{{ selectedInspection.evidenceMarkdown }}</pre>
@@ -906,10 +1018,11 @@ async function handleDownloadArchive(): Promise<void> {
     </div>
 
     <footer class="compat-note">
-      契约说明：当前视图使用薄类型接口对齐 <code>agent-web-core</code> <code>v1.3.2</code> 精确字段名
-      （<code>CheckpointSeriesState</code>、<code>CheckpointRecord</code>、<code>CheckpointInspectionResponse</code>、<code>CheckpointArchiveDownloadResult</code>、<code>EvolveRunRecord</code>、<code>RuntimeRoutingPolicy</code>），
-      零新增重型图表或后台依赖；待依赖升级对齐后可直接切换为从 <code>@tidaltolabs/agent-client</code> /
-      <code>@tidaltolabs/agent-state</code> 直引。
+      SDK 接入说明：本视图已直接复用 <code>@tidaltolabs/agent-client</code> 的
+      <code>CheckpointAdminClient</code>（演示自定义非 WHATWG <code>EvolveAdminTransport</code> 响应适配）与
+      <code>@tidaltolabs/agent-state</code> 的 <code>normalizeCheckpointSeriesState</code>、
+      <code>buildConvergenceSeriesLines</code>、<code>detectOverfitWarnings</code>、<code>formatShortSha</code>
+      及 5 个演进诊断解析器，已清除本地重复协议与状态副本。
     </footer>
   </div>
 </template>
@@ -1111,6 +1224,36 @@ async function handleDownloadArchive(): Promise<void> {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 8px;
+}
+.sdk-diagnostics-box {
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.diagnostics-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: #334155;
+}
+.diag-row-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.diag-row-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .inspection-section {
   display: flex;

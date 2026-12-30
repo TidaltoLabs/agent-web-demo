@@ -110,4 +110,25 @@ describe("htmlSanitizer 轻量净化与协议白名单安全测试", () => {
     expect(doc.bodyHtml).not.toContain("<!--");
     expect(doc.bodyHtml).toBe("<p>安全</p>");
   });
+
+  it("剔除包含 < 或特殊字符的畸形属性名，防止 <a <iframe=\"\"> 等差异化解析风险", () => {
+    const samples = [
+      '<!doctype html><html><body><a <iframe=""></a></body></html>',
+      '<!doctype html><html><body><r }<embed src="data:text/html,<script>alert(1)</script>"></r></body></html>',
+      '<!doctype html><html><body><yogu?g<embed src="x">hi</yogu></body></html>',
+      '<!doctype html><html><body><r/<<eMbeD class="ok"></r></body></html>',
+      '<!doctype html><html><body><div n<="1" x/onclick="alert(1)">ok</div></body></html>',
+    ];
+    for (const raw of samples) {
+      const { bodyHtml } = sanitizeHtmlDocument(raw);
+      expect(bodyHtml).not.toMatch(/<\s*(?:script|iframe|object|embed)\b/i);
+      const parsed = new DOMParser().parseFromString(bodyHtml, "text/html");
+      expect(parsed.body.querySelector("script, iframe, object, embed")).toBeNull();
+      for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
+        for (const attr of Array.from(el.attributes)) {
+          expect(attr.name.toLowerCase()).toMatch(/^[a-z][a-z0-9_-]*$/);
+        }
+      }
+    }
+  });
 });

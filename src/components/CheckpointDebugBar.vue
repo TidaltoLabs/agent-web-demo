@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import type { CheckpointRecord, RuntimeRoutingPolicy, SuperAdminTargetSlot } from "../types/checkpoint.js";
-import { formatShortSha } from "../types/checkpoint.js";
+import type { CheckpointRecord, RuntimeRoutingPolicy } from "@tidaltolabs/agent-client";
+import { formatShortSha } from "@tidaltolabs/agent-state";
+import type { SuperAdminTargetSlot } from "../types/checkpoint.js";
 import { computed } from "vue";
 
 const props = defineProps<{

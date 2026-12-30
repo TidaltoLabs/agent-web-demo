@@ -190,13 +190,18 @@ const mixedHtmlDocArb = fc
   );
 
 describe("htmlSanitizer fast-check 属性模糊测试", () => {
-  it("属性 1：sanitizeHtmlDocument 输出永不包含 <script/<iframe/<object/<embed 标签", () => {
+  it("属性 1：sanitizeHtmlDocument 输出永不包含 <script/<iframe/<object/<embed 标签或畸形属性名", () => {
     fc.assert(
       fc.property(mixedHtmlDocArb, (rawHtml) => {
         const { bodyHtml } = sanitizeHtmlDocument(rawHtml);
         expect(bodyHtml).not.toMatch(/<\s*(?:script|iframe|object|embed)\b/i);
         const parsed = new DOMParser().parseFromString(bodyHtml, "text/html");
         expect(parsed.body.querySelector("script, iframe, object, embed")).toBeNull();
+        for (const el of Array.from(parsed.body.querySelectorAll("*"))) {
+          for (const attr of Array.from(el.attributes)) {
+            expect(attr.name.toLowerCase()).toMatch(/^[a-z][a-z0-9_-]*$/);
+          }
+        }
       }),
       { numRuns: 200 },
     );

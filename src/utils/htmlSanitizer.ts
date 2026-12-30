@@ -17,6 +17,7 @@ const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base
 const URL_INVISIBLE_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\u200b-\u200f\u202a-\u202e\ufeff]+/g;
 const STYLE_BREAKOUT_RE = /<\s*\/?\s*(?:style|script)\b|\\0{0,4}3c\s*\/?\s*(?:style|script)/gi;
 const SAFE_TAG_NAME_RE = /^[a-z][a-z0-9-]*$/;
+const SAFE_ATTR_NAME_RE = /^[a-z][a-z0-9_-]*$/;
 
 function decodeBasicHtmlEntities(raw: string): string {
   return raw
@@ -99,7 +100,8 @@ function cleanSubtree(root: ParentNode): void {
     }
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
-      if (name.startsWith("on") || DROP_ATTRS.has(name)) {
+      // 同步剔除畸形属性名（防 `<a <iframe="">`、`<r <<embed="">` 等差异化解析与 mXSS 风险）。
+      if (!SAFE_ATTR_NAME_RE.test(name) || name.startsWith("on") || DROP_ATTRS.has(name)) {
         el.removeAttribute(attr.name);
       } else if (name === "href" || name === "src") {
         const safe = sanitizeSafeUrl(attr.value, name === "href" ? "link" : "image");

@@ -1,25 +1,33 @@
+import type {
+  CanaryRoutingRule,
+  CheckpointDetailResponse,
+  CheckpointInspectionResponse,
+  CheckpointRecord,
+  CheckpointReviewRequest,
+  CheckpointReviewResponse,
+  CheckpointStatus,
+} from "@tidaltolabs/agent-client";
+import {
+  DEFAULT_OVERFIT_GAP_THRESHOLD,
+  buildConvergenceSeriesLines,
+  detectOverfitWarnings,
+  flattenThreeSetDiagnostics,
+  formatShortSha,
+  normalizeCheckpointSeriesState,
+  parseEvalReportDiagnostics,
+  parseEvolveReplayStats,
+  parseEvolveRunDiagnostics,
+  parseEvolveTokenBreakdown,
+  toNullableFiniteScore,
+} from "@tidaltolabs/agent-state";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AgentWorkbench from "../src/components/AgentWorkbench.vue";
 import CheckpointObservabilityView from "../src/components/CheckpointObservabilityView.vue";
 import ConvergenceLineChart from "../src/components/ConvergenceLineChart.vue";
 import { INITIAL_EVOLVE_RUNS } from "../src/mock/checkpointMockData.js";
-import {
-  type CanaryRoutingRule,
-  type CheckpointDetailResponse,
-  type CheckpointInspectionResponse,
-  type CheckpointRecord,
-  type CheckpointReviewRequest,
-  type CheckpointReviewResponse,
-  type CheckpointStatus,
-  DEFAULT_OVERFIT_GAP_THRESHOLD,
-  buildConvergenceSeriesLines,
-  buildSegmentedSvgPaths,
-  detectOverfitWarnings,
-  formatScoreLabel,
-  normalizeCheckpointSeriesState,
-  toNullableFiniteScore,
-} from "../src/types/checkpoint.js";
+import { createMockCheckpointAdminClient } from "../src/mock/mockCheckpointTransport.js";
+import { buildSegmentedSvgPaths, formatScoreLabel } from "../src/types/checkpoint.js";
 
 describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
   afterEach(() => {
@@ -53,6 +61,9 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
       diagScore: 5,
       regressionScore: 4,
       holdoutScore: 4,
+      toolErrorRate: 5,
+      avgSteps: 5,
+      promptChars: 5,
     });
 
     // 验证 SVG 路径在 index=2 的 null 断点处被拆分为两段，且未落点到 y=200（对应分值 0）
@@ -88,8 +99,9 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(warnings[0]?.evolveRunId).toBe("evolve_run_005");
     expect(warnings[0]?.gap).toBeCloseTo(0.24, 5);
 
-    // 验证 CheckpointConvergencePoint 不再冗余携带 triggerSource，对齐 agent-web-core
-    expect("triggerSource" in (series.points[0] ?? {})).toBe(false);
+    // 验证对齐 @tidaltolabs/agent-state 的 CheckpointConvergencePoint 携带 triggerSource 与短指纹工具
+    expect(series.points[0]?.triggerSource).toBe("manual_baseline");
+    expect(formatShortSha("sha256:a3f9c21d48e67a9b", 8)).toBe("a3f9c21d");
 
     // 验证 CanaryRoutingRule 包含 superadminOnly? 与 allowAttributes? 等对齐字段
     const rule: CanaryRoutingRule = {
@@ -233,6 +245,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     // 填写理由后提交成功，状态变为已驳回并写入模拟跨代经验库 R
     await wrapper.get('[data-testid="review-reason-input"]').setValue("诊断集字面过拟合，留出集骤降 0.15");
     await wrapper.get("form.review-form").trigger("submit.prevent");
+    await flushPromises();
     expect(wrapper.find('[data-testid="review-validation-error"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("已驳回");
     expect(wrapper.get('[data-testid="experience-bank-notice"]').text()).toContain("模拟跨代经验库 R");
@@ -242,6 +255,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
     await wrapper.get('[data-testid="review-radio-approve"]').setValue(true);
     await wrapper.get("form.review-form").trigger("submit.prevent");
+    await flushPromises();
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-003"]').text()).toContain("生产 active");
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-002"]').text()).toContain("已归档");
     expect(wrapper.get('[data-testid="experience-bank-notice"]').text()).toContain("共 3 条");
@@ -381,6 +395,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     // 勾选确认并填写覆写理由后默认流转至 approved（待激活/冷更新，不改写线上 active），并回传 forceOverride=true
     await wrapper.get('[data-testid="review-reason-input"]').setValue("经负责人特批先标为已审阅待冷更新");
     await wrapper.get("form.review-form").trigger("submit.prevent");
+    await flushPromises();
     expect(wrapper.find('[data-testid="review-validation-error"]').exists()).toBe(false);
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-004"]').text()).toContain("已审阅通过（待激活）");
     expect(wrapper.get('[data-testid="lineage-status-ckpt-2026-12-002"]').text()).toContain("生产 active");
@@ -401,10 +416,54 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(wrapper.find('[data-testid="lineage-item-ckpt-2026-12-004"]').exists()).toBe(true);
     await wrapper.get('[data-testid="status-filter-all"]').trigger("click");
 
+    // 验证 SDK 演进诊断摘要面板（5 个 @tidaltolabs/agent-state 解析器）正确渲染
+    expect(wrapper.find('[data-testid="sdk-diagnostics-panel"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="sdk-token-breakdown"]').text()).toContain("32,400");
+    expect(wrapper.get('[data-testid="sdk-token-breakdown"]').text()).toContain("reasoningTokens: 未记录");
+    expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("38/40");
+    expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("95.0%");
+    expect(wrapper.get('[data-testid="sdk-three-set-rows"]').text()).toContain("overfit_literal");
+    expect(wrapper.get('[data-testid="sdk-three-set-rows"]').text()).toContain("holdout-017");
+
     // 切到已过门禁的 ckpt-2026-12-003，不应再出现门禁/过拟合/截断警示
     await wrapper.get('[data-testid="lineage-item-ckpt-2026-12-003"]').trigger("click");
     expect(wrapper.find('[data-testid="gate-failed-warning"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="review-gate-override-wrap"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="inspection-truncated-warning"]').exists()).toBe(false);
+  });
+
+  it("CheckpointAdminClient 适配非 WHATWG 自定义响应对象并与 5 个诊断解析器契约一致", async () => {
+    const client = createMockCheckpointAdminClient();
+    const page = await client.listCheckpointsPage();
+    expect(page.items).toHaveLength(4);
+    expect(page.totalCount).toBe(4);
+    expect(page.hasMore).toBe(false);
+
+    const archived = await client.downloadCheckpointArchiveWithMeta("ckpt-2026-12-003");
+    expect(archived.filename).toBe("ckpt-2026-12-003-d82b71e4.tar.gz");
+    expect(archived.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(archived.blob.size).toBeGreaterThan(0);
+
+    const runs = await client.listEvolveRuns();
+    const run5 = runs.find((item) => item.evolveRunId === "evolve_run_005");
+    expect(run5).toBeTruthy();
+
+    const runDiag = parseEvolveRunDiagnostics(run5);
+    expect(runDiag.overfitSuspected).toBe(true);
+    expect(runDiag.tokenBreakdown.promptTokens).toBe(32400);
+    expect(runDiag.tokenBreakdown.reasoningTokens).toBeNull();
+
+    const tokens = parseEvolveTokenBreakdown(run5);
+    expect(tokens.completionTokens).toBe(10200);
+    expect(tokens.cachedTokens).toBe(4300);
+
+    const inspection = await client.getCheckpointInspection("ckpt-2026-12-004");
+    const evalDiag = parseEvalReportDiagnostics(inspection.evalReport);
+    expect(evalDiag.gatePassed).toBe(false);
+    expect(parseEvolveReplayStats(inspection.evalReport?.replayStats)?.hitRate).toBe(0.95);
+
+    const rows = flattenThreeSetDiagnostics(evalDiag);
+    expect(rows.some((row) => row.kind === "failure_breakdown" && row.code === "overfit_literal")).toBe(true);
+    expect(rows.some((row) => row.kind === "sample_note" && row.caseId === "holdout-017")).toBe(true);
   });
 });
