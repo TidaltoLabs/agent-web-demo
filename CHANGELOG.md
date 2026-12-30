@@ -2,6 +2,17 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.4.0] - 2026-12-30
+
+### 变更与对齐
+- 精简 `src/types/checkpoint.ts`（741 行瘦身至 253 行，净删 488 行），直接复用 `@tidaltolabs/agent-client` / `@tidaltolabs/agent-state` 提供的 `CheckpointAdminClient`、5 个演进诊断解析器（`parseEvolveRunDiagnostics` / `parseEvalReportDiagnostics` / `parseEvolveTokenBreakdown` / `parseEvolveReplayStats` / `flattenThreeSetDiagnostics`）以及 `detectOverfitWarnings` / `formatShortSha`。
+- 新增 `src/mock/mockCheckpointTransport.ts`，示范以非 WHATWG 自定义响应对象接入 `CheckpointAdminClient`，非 2xx 响应抛出携带 `status`/`code`/`retryable` 的结构化 `AgentClientError`。
+- 锁步对齐 `package.json` 版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖至 `^1.4.0`，并刷新 `pnpm-lock.yaml`（本仓保持 `private: true`，不发 npm 包、不打发布 Tag）。
+
+### 安全与修复
+- 加固 `src/utils/htmlSanitizer.ts`：在 `.toLowerCase()` 前以白名单校验原始属性名/标签名防畸形属性名与 `U+212A` 折叠绕过（mXSS），新增 `attributionsrc` 剥离，并在 `<style>` 清洗中剔除 CSS 注释、`@import` 与非安全 `data:` 外带 `url(...)`（残留逃逸 fail-closed 清空）。
+- 修复 `R12` 审查全部 P1/P2 问题：`selectedReplayTotalCalls` 缺失时不伪造 `0` 而严格返回 `null`、`selectedTokenBreakdown` 按字段逐级回落补齐并保留真实 `0` 与 `null`，同步强化对应单测与属性测试。
+
 ## [1.3.2] - 2026-12-30
 
 ### 修复与对齐

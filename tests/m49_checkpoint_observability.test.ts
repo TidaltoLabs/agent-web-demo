@@ -116,7 +116,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(rule.superadminOnly).toBe(true);
     expect(rule.allowAttributes?.region).toEqual(["cn-east"]);
 
-    // 验证 v1.3.2 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
+    // 验证 v1.4.0 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
     const statuses: readonly CheckpointStatus[] = [
       "draft",
       "eval_passed",

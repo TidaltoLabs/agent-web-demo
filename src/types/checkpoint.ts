@@ -199,7 +199,7 @@ export async function buildCheckpointArchiveBlob(
   const shortSha = formatShortSha(record.contentSha256, 8);
   const filename = `${record.checkpointId}-${shortSha}.tar.gz`;
   const manifest = {
-    schemaVersion: "1.3.2-demo",
+    schemaVersion: "1.4.0-demo",
     runtimeKey: record.runtimeKey,
     tenantScope: record.tenantScope ?? "default",
     checkpointId: record.checkpointId,
