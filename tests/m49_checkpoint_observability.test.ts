@@ -116,7 +116,7 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
     expect(rule.superadminOnly).toBe(true);
     expect(rule.allowAttributes?.region).toEqual(["cn-east"]);
 
-    // 验证 v1.4.0 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
+    // 验证 v1.4.1 7 态 CheckpointStatus 及审阅/记录扩展字段类型契约
     const statuses: readonly CheckpointStatus[] = [
       "draft",
       "eval_passed",
@@ -483,12 +483,17 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
       },
     });
     const mutableInspections = CHECKPOINT_INSPECTION_RESPONSES as Record<string, CheckpointInspectionResponse>;
-    const tempIds = ["ckpt-replay-null", "ckpt-replay-partial", "ckpt-replay-zero"];
+    const tempIds = ["ckpt-replay-null", "ckpt-replay-offline-only", "ckpt-replay-partial", "ckpt-replay-zero"];
     const syntheticInspections: Record<string, CheckpointInspectionResponse> = {
       "ckpt-replay-null": {
         checkpointId: "ckpt-replay-null",
         runtimeKey: baseCkpt.runtimeKey,
         evalReport: { replayStats: { hits: null, misses: null, totalCalls: null } },
+      },
+      "ckpt-replay-offline-only": {
+        checkpointId: "ckpt-replay-offline-only",
+        runtimeKey: baseCkpt.runtimeKey,
+        evalReport: { replayStats: { hits: null, misses: null, totalCalls: null, offlineOnly: true } },
       },
       "ckpt-replay-partial": {
         checkpointId: "ckpt-replay-partial",
@@ -507,13 +512,24 @@ describe("M49 演进可观测与 Checkpoint 管理参考样板测试", () => {
         props: {
           initialCheckpoints: [
             makeRecord("ckpt-replay-null", { hits: null, misses: null, totalCalls: null }),
+            makeRecord("ckpt-replay-offline-only", {
+              hits: null,
+              misses: null,
+              totalCalls: null,
+              offlineOnly: true,
+            }),
             makeRecord("ckpt-replay-partial", { hits: 5, misses: null, totalCalls: null }),
             makeRecord("ckpt-replay-zero", { hits: 0, misses: 0, totalCalls: null }),
           ],
         },
       });
 
+      // v1.4.1 起 parseEvolveReplayStats 对全 null 字段对象严格返回 null，视图不渲染回放统计块
       await wrapper.get('[data-testid="lineage-item-ckpt-replay-null"]').trigger("click");
+      expect(wrapper.find('[data-testid="sdk-replay-stats"]').exists()).toBe(false);
+
+      // 仅存在其他有效字段（如 offlineOnly）而 hits/misses/totalCalls 为 null 时，不得伪造 0
+      await wrapper.get('[data-testid="lineage-item-ckpt-replay-offline-only"]').trigger("click");
       expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).toContain("回放命中: 未记录/未记录");
       expect(wrapper.get('[data-testid="sdk-replay-stats"]').text()).not.toContain("未记录/0");
 

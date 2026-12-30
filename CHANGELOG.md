@@ -2,6 +2,13 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.4.1] - 2026-12-30
+
+### 变更与对齐
+- 锁步对齐 `package.json` 版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖至 `^1.4.1`，并刷新 `pnpm-lock.yaml`（本仓保持 `private: true`，不发 npm 包、不打发布 Tag）。
+- 同步 `src/mock/mockFetch.ts` 示例能力清单版本号、`src/types/checkpoint.ts` 归档 `schemaVersion` 与测试注释至 `1.4.1`。
+- 适配 `@tidaltolabs/agent-state@1.4.1`（F1）`parseEvolveReplayStats` 收紧契约：更新 `tests/m49_checkpoint_observability.test.ts` 中 `P1-6` 回归用例，校验全 `null` 字段对象不渲染回放统计块，同时保留仅含 `offlineOnly` 等有效字段时的 `未记录/未记录` 防伪造 `0` 断言。
+
 ## [1.4.0] - 2026-12-30
 
 ### 变更与对齐
