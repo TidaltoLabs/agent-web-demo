@@ -2,6 +2,11 @@
 
 所有重要变更都将记录在本文件中。格式遵循 Keep a Changelog。
 
+## [1.5.0] - 2026-12-30
+
+### 变更与对齐
+- 锁步对齐 `package.json` 版本与 `@tidaltolabs/agent-protocol`、`@tidaltolabs/agent-client`、`@tidaltolabs/agent-state` 依赖边界至 `^1.5.0`，并刷新 `pnpm-lock.yaml`（`markdown-*` / `table-export` 维持 `^0.8.1` 不变；本仓保持 `private: true`，不发 npm 包、不打发布 Tag）。
+
 ## [1.4.1] - 2026-12-30
 
 ### 变更与对齐
